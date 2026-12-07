@@ -247,6 +247,7 @@ public final class Chapter1Runtime {
         Chapter1RelayService.InteractionOutcome outcome = interactFixture(player, role.get());
         if (outcome != Chapter1RelayService.InteractionOutcome.IGNORED) {
             event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
         }
     }
 

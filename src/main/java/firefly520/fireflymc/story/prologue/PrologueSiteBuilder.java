@@ -1,6 +1,7 @@
 package firefly520.fireflymc.story.prologue;
 
 import com.mojang.datafixers.util.Pair;
+import firefly520.fireflymc.story.chapter1.Chapter1Blocks;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -10,6 +11,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -17,6 +19,9 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SignText;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.Structure;
@@ -188,6 +193,10 @@ public final class PrologueSiteBuilder {
         BlockPos campBoard = origin.offset(2, 1, 2);
         placeFixture(level, sites, PrologueFixtureRole.S1_CAMP_BOARD, campBoard,
             PrologueBlocks.withHorizontalFacing(PrologueBlocks.noticeBoard(), Direction.SOUTH));
+        Chapter1Blocks.populateNoticeBoard(
+            level, campBoard, "Camp Map", "Surveyor",
+            List.of("Maintenance line runs past the stone pier and downhill.\n\nOld west rail spur is broken. Do not trust the fallen signpost.")
+        );
         level.setBlock(origin.offset(2, 1, 1), Blocks.CAMPFIRE.defaultBlockState(), Block.UPDATE_ALL);
 
         // Inverted guide post + short dead-end broken-rail loop (west)
@@ -196,6 +205,7 @@ public final class PrologueSiteBuilder {
         level.setBlock(origin.offset(0, 1, 7), Blocks.CRACKED_STONE_BRICKS.defaultBlockState(), Block.UPDATE_ALL);
         placeFixture(level, sites, PrologueFixtureRole.S1_INVERTED_SIGN, signPos,
             Blocks.OAK_SIGN.defaultBlockState());
+        populateSign(level, signPos, "<- SHAFT (OLD)", "RAIL BROKEN", "Check pier &", "slope east");
 
         // Stone bridge pier landmark (north-east)
         fillBox(level, origin.offset(8, 1, 1), origin.offset(9, 3, 2), Blocks.MOSSY_STONE_BRICKS.defaultBlockState());
@@ -235,6 +245,10 @@ public final class PrologueSiteBuilder {
         BlockPos benchBoard = origin.offset(2, 1, 2);
         placeFixture(level, sites, PrologueFixtureRole.S2_WORKBENCH_BOARD, benchBoard,
             PrologueBlocks.withHorizontalFacing(PrologueBlocks.noticeBoard(), Direction.SOUTH));
+        Chapter1Blocks.populateNoticeBoard(
+            level, benchBoard, "Mine Brake Log", "Mine Crew",
+            List.of("1. Check rail brake marks.\n2. Tension return rope at center pulley.\n3. Open Echo Vault under the soul lantern.")
+        );
         level.setBlock(origin.offset(3, 1, 2), Blocks.CRAFTING_TABLE.defaultBlockState(), Block.UPDATE_ALL);
 
         // East & West minecart spurs with brake stations
@@ -285,8 +299,13 @@ public final class PrologueSiteBuilder {
         sites.bindFixture(PrologueFixtureRole.S3_WOOL_GAP_2, gap2);
 
         // Archive notice board
-        placeFixture(level, sites, PrologueFixtureRole.S3_TIMING_ARCHIVE, origin.offset(2, 1, 5),
+        BlockPos archiveBoard = origin.offset(2, 1, 5);
+        placeFixture(level, sites, PrologueFixtureRole.S3_TIMING_ARCHIVE, archiveBoard,
             PrologueBlocks.withHorizontalFacing(PrologueBlocks.noticeBoard(), Direction.EAST));
+        Chapter1Blocks.populateNoticeBoard(
+            level, archiveBoard, "Timing Log", "Acoustic Crew",
+            List.of("End A received first.\nEnd B replayed several beats later.\n\nSeal north wool gap before testing.")
+        );
 
         // Amethyst resonance + Calibrated Sculk Sensor tuner
         level.setBlock(origin.offset(7, 1, 5), Blocks.AMETHYST_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
@@ -317,8 +336,13 @@ public final class PrologueSiteBuilder {
         fillBox(level, origin.offset(1, 4, 1), origin.offset(12, 4, 3), Blocks.DEEPSLATE_TILE_SLAB.defaultBlockState());
 
         // Upper gallery sluice controls
-        placeFixture(level, sites, PrologueFixtureRole.S4_SLUICE_PROTOTYPE, origin.offset(2, 5, 2),
+        BlockPos sluiceBoard = origin.offset(2, 5, 2);
+        placeFixture(level, sites, PrologueFixtureRole.S4_SLUICE_PROTOTYPE, sluiceBoard,
             PrologueBlocks.withHorizontalFacing(PrologueBlocks.noticeBoard(), Direction.SOUTH));
+        Chapter1Blocks.populateNoticeBoard(
+            level, sluiceBoard, "Sluice Order", "Gate Crew",
+            List.of("1. Close backflow valve\n2. Wind lower lock pulley\n3. Check low water gauge\n4. Claim core\n5. Restore bypass for exit")
+        );
         placeFixture(level, sites, PrologueFixtureRole.S4_SLUICE_BACKFLOW_VALVE, origin.offset(5, 5, 2),
             PrologueBlocks.withHorizontalFacing(PrologueBlocks.crank(), Direction.SOUTH));
         level.setBlock(origin.offset(6, 5, 3), Blocks.WATER.defaultBlockState(), Block.UPDATE_ALL);
@@ -341,8 +365,13 @@ public final class PrologueSiteBuilder {
             PrologueBlocks.withHorizontalFacing(PrologueBlocks.relayer(), Direction.WEST));
 
         // Combat observation deck fixtures on south side (z=9)
-        placeFixture(level, sites, PrologueFixtureRole.S4_COMBAT_OBSERVE, origin.offset(2, 1, 9),
+        BlockPos combatBoard = origin.offset(2, 1, 9);
+        placeFixture(level, sites, PrologueFixtureRole.S4_COMBAT_OBSERVE, combatBoard,
             PrologueBlocks.withHorizontalFacing(PrologueBlocks.noticeBoard(), Direction.NORTH));
+        Chapter1Blocks.populateNoticeBoard(
+            level, combatBoard, "Gatehouse Note", "Watch",
+            List.of("Frontal strikes bounce off.\n\nWait for the heavy axe slam to stick in the floor, then hit its back.")
+        );
         placeFixture(level, sites, PrologueFixtureRole.S4_COMBAT_RETREAT, origin.offset(4, 1, 9),
             Blocks.IRON_DOOR.defaultBlockState());
         placeFixture(level, sites, PrologueFixtureRole.S4_COMBAT_COVER_CIRCUIT, origin.offset(6, 1, 9),
@@ -474,6 +503,30 @@ public final class PrologueSiteBuilder {
         int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, xz.getX(), xz.getZ());
         int clamped = Math.max(level.getMinBuildHeight() + 8, Math.min(y, level.getMaxBuildHeight() - 16));
         return new BlockPos(xz.getX(), clamped, xz.getZ());
+    }
+
+    private static void populateSign(
+        ServerLevel level,
+        BlockPos pos,
+        String l1,
+        String l2,
+        String l3,
+        String l4
+    ) {
+        if (!level.isLoaded(pos)) {
+            return;
+        }
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be instanceof SignBlockEntity sign) {
+            SignText front = sign.getFrontText()
+                .setMessage(0, Component.literal(l1))
+                .setMessage(1, Component.literal(l2))
+                .setMessage(2, Component.literal(l3))
+                .setMessage(3, Component.literal(l4));
+            sign.setText(front, true);
+            sign.setWaxed(true);
+            sign.setChanged();
+        }
     }
 
     private static void placeFixture(

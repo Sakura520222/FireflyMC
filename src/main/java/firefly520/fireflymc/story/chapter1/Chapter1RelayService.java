@@ -7,6 +7,7 @@ import firefly520.fireflymc.story.progress.StoryEncounterCheckpoint;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -30,6 +31,7 @@ public final class Chapter1RelayService {
     public static final int SECOND_CALIBRATION_NOTCH = 11;
     public static final int RECOVERY_CALIBRATION_NOTCH = 14;
     public static final long BENCH_LEASE_TICKS = 300L; // 15 seconds
+    public static final long ERROR_MESSAGE_COOLDOWN_TICKS = 20L * 10L; // 10s repeat-error throttle
 
     public static final String FAULT_BACKFEED = "BACKFEED";
     public static final String FAULT_VOLTAGE_LOSS = "VOLTAGE_LOSS";
@@ -88,6 +90,7 @@ public final class Chapter1RelayService {
     }
 
     private final Map<BenchGroup, BenchLease> activeLeases = new EnumMap<>(BenchGroup.class);
+    private final Map<UUID, Map<String, Long>> lastErrorTickByPlayer = new HashMap<>();
 
     public Optional<BenchLease> currentLease(BenchGroup group, long currentTick) {
         BenchLease lease = activeLeases.get(group);
@@ -100,10 +103,12 @@ public final class Chapter1RelayService {
 
     public void releaseAllLeases(UUID playerId) {
         activeLeases.entrySet().removeIf(entry -> entry.getValue().holderId().equals(playerId));
+        lastErrorTickByPlayer.remove(playerId);
     }
 
     public void clearAllLeases() {
         activeLeases.clear();
+        lastErrorTickByPlayer.clear();
     }
 
     public static boolean isReceiptClaimed(StoryProgress progress) {
@@ -129,8 +134,9 @@ public final class Chapter1RelayService {
 
         StoryProgress progress = port.progress();
         if (!Chapter1Entry.isEligible(progress)) {
-            port.sendMessage(Component.translatable("story.fireflymc.chapter1.site.not_eligible")
-                .withStyle(ChatFormatting.YELLOW));
+            sendThrottled(port, "not_eligible",
+                Component.translatable("story.fireflymc.chapter1.site.not_eligible")
+                    .withStyle(ChatFormatting.YELLOW));
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
 
@@ -448,7 +454,7 @@ public final class Chapter1RelayService {
             missing.add(Component.translatable("story.fireflymc.chapter1.s3.verdict_missing_reverse"));
         }
         if (!missing.isEmpty()) {
-            port.sendMessage(Component.translatable(
+            sendThrottled(port, "s3_verdict_incomplete:" + missing.size(), Component.translatable(
                 "story.fireflymc.chapter1.s3.verdict_incomplete", joinComponents(missing))
                 .withStyle(ChatFormatting.YELLOW));
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -709,7 +715,7 @@ public final class Chapter1RelayService {
             missing.add(Component.translatable("story.fireflymc.chapter1.s4.send_missing_outage"));
         }
         if (!missing.isEmpty()) {
-            port.sendMessage(Component.translatable(
+            sendThrottled(port, "s4_send_not_ready:" + missing.size(), Component.translatable(
                 "story.fireflymc.chapter1.s4.send_not_ready", joinComponents(missing))
                 .withStyle(ChatFormatting.YELLOW));
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -890,7 +896,7 @@ public final class Chapter1RelayService {
     private boolean isFaultLatched(CompoundTag state, RelayPort port) {
         String code = state.getString("s4_fault_code");
         if (!code.isEmpty()) {
-            port.sendMessage(Component.translatable(
+            sendThrottled(port, "s4_fault_locked:" + code, Component.translatable(
                 "story.fireflymc.chapter1.s4.fault_locked", code)
                 .withStyle(ChatFormatting.RED));
             return true;
@@ -935,7 +941,7 @@ public final class Chapter1RelayService {
         Optional<BenchLease> existing = currentLease(group, now);
         if (existing.isPresent() && !existing.get().holderId().equals(port.playerId())) {
             long remSec = Math.max(1L, (existing.get().expiresAtTick() - now + 19L) / 20L);
-            port.sendMessage(Component.translatable(
+            sendThrottled(port, "lease_busy:" + group.name(), Component.translatable(
                 "story.fireflymc.chapter1.site.lease_busy",
                 existing.get().holderName(),
                 remSec
@@ -953,10 +959,23 @@ public final class Chapter1RelayService {
         }
     }
 
-    private static InteractionOutcome stageLocked(RelayPort port) {
-        port.sendMessage(Component.translatable("story.fireflymc.chapter1.site.stage_locked")
-            .withStyle(ChatFormatting.YELLOW));
+    private InteractionOutcome stageLocked(RelayPort port) {
+        sendThrottled(port, "stage_locked",
+            Component.translatable("story.fireflymc.chapter1.site.stage_locked")
+                .withStyle(ChatFormatting.YELLOW));
         return InteractionOutcome.HANDLED_FAILED_TRY;
+    }
+
+    private void sendThrottled(RelayPort port, String throttleKey, Component message) {
+        Map<String, Long> perKey = lastErrorTickByPlayer.computeIfAbsent(
+            port.playerId(), ignored -> new HashMap<>());
+        Long lastTick = perKey.get(throttleKey);
+        long now = port.currentTick();
+        if (lastTick != null && now - lastTick < ERROR_MESSAGE_COOLDOWN_TICKS) {
+            return;
+        }
+        perKey.put(throttleKey, now);
+        port.sendMessage(message);
     }
 
     private static boolean isStage3OrLater(StoryProgress progress) {

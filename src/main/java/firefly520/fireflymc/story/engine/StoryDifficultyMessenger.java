@@ -97,7 +97,22 @@ public final class StoryDifficultyMessenger {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(sink, "sink");
 
-        sendQuestDetails(quest, progress, world, currentState, context, sink);
+        // Keep activation chat minimal: one short quest header plus one concise difficulty hint.
+        // Detailed requirement checklists remain in sendActiveSummary (difficulty change / status)
+        // and the player's Field Notes storybook.
+        sink.accept(Component.translatable(
+            "story.fireflymc.difficulty.active_quest",
+            quest.title(),
+            formatDifficultyLabel(context)
+        ).withStyle(ChatFormatting.GOLD));
+
+        Component hint = quest.activeDifficultyHint(context);
+        if (hint != null) {
+            sink.accept(Component.translatable(
+                "story.fireflymc.difficulty.hint",
+                hint
+            ).withStyle(ChatFormatting.GRAY));
+        }
     }
 
     public static void sendQuestDetails(

@@ -21,6 +21,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -154,6 +155,7 @@ public final class PrologueRuntime {
             interactFixture(player, role.get());
         if (outcome != PrologueContraptionService.InteractionOutcome.IGNORED) {
             event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
         }
     }
 
@@ -232,11 +234,13 @@ public final class PrologueRuntime {
     }
 
     private void maybeSendStallHint(ServerPlayer player, StoryProgress progress, long tick) {
-        String hintKey = activeStageTargetHintKey(progress);
+        StoryDifficultyContext difficulty = StoryTriggers.currentDifficulty(player.server);
+        String hintKey = activeStageTargetHintKey(progress, difficulty);
         if (hintKey == null) {
             return;
         }
-        if (hintTracker.shouldSendStallHint(player.getUUID(), tick)) {
+        String stageStateKey = PrologueContraptionService.activeStageStateKey(progress, difficulty);
+        if (hintTracker.shouldSendStallHint(player.getUUID(), stageStateKey, tick)) {
             player.sendSystemMessage(Component.translatable(
                 "story.fireflymc.prologue.site.hint_target",
                 Component.translatable(hintKey)
@@ -244,9 +248,9 @@ public final class PrologueRuntime {
         }
     }
 
-    private static String activeStageTargetHintKey(StoryProgress progress) {
+    static String activeStageTargetHintKey(StoryProgress progress, StoryDifficultyContext difficulty) {
         if (progress.getQuestState(PrologueIds.QUEST_VERIFY_ROUTE) == QuestState.ACTIVE) {
-            return "story.fireflymc.prologue.s1.target_missing";
+            return PrologueContraptionService.stage1TargetHintKey(difficulty.tier());
         }
         if (progress.getQuestState(PrologueIds.QUEST_OPEN_VAULT) == QuestState.ACTIVE) {
             return "story.fireflymc.prologue.s2.pulley_target";
@@ -255,7 +259,9 @@ public final class PrologueRuntime {
             return "story.fireflymc.prologue.s3.order_target";
         }
         if (progress.getQuestState(PrologueIds.QUEST_RECOVER_CORE) == QuestState.ACTIVE) {
-            return "story.fireflymc.prologue.s4.sluice_target";
+            return difficulty.isCombatAllowed()
+                ? "story.fireflymc.prologue.s4.combat_target"
+                : "story.fireflymc.prologue.s4.sluice_target";
         }
         if (progress.getQuestState(PrologueIds.QUEST_CALIBRATE_AND_RETURN) == QuestState.ACTIVE) {
             return "story.fireflymc.prologue.s5.target_hint";
