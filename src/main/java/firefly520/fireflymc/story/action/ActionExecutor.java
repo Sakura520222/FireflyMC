@@ -322,7 +322,9 @@ public final class ActionExecutor {
 
         @Override
         public void unlockQuest(ServerPlayer player, ResourceLocation quest) {
-            progress.activate(quest);
+            if (progress.getQuestState(quest) == firefly520.fireflymc.story.progress.QuestState.LOCKED) {
+                progress.activate(quest);
+            }
         }
 
         @Override

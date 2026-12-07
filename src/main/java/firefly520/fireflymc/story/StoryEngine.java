@@ -24,6 +24,7 @@ import firefly520.fireflymc.story.progress.RequirementProgressKey;
 import firefly520.fireflymc.story.progress.StoryAttachments;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import firefly520.fireflymc.story.progress.WorldStoryState;
+import firefly520.fireflymc.story.prologue.PrologueMigration;
 import firefly520.fireflymc.story.sync.StorySyncService;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -421,12 +422,7 @@ public final class StoryEngine {
                 context.effects()
             );
             replaySignals(transaction, signals, queue);
-            for (ResourceLocation unlocked : context.snapshot().graph().outgoing(quest)) {
-                if (context.progress().getQuestState(unlocked) == QuestState.ACTIVE) {
-                    activateWatch(transaction, unlocked);
-                    work.add(unlocked);
-                }
-            }
+            advanceOutgoingQuests(transaction, quest, queue, work::add);
             work.forEach(queue::enqueue);
             if (!queue.drain()) {
                 LOGGER.error(
@@ -1123,6 +1119,7 @@ public final class StoryEngine {
             && !previousDifficultyKey.get().equals(currentDifficultyKey);
         boolean difficultyKeyChanged = !currentSnapshot.quests().isEmpty()
             && progress.setLastDifficultyKey(currentDifficultyKey);
+        boolean migrated = PrologueMigration.migrateIfNeeded(progress, currentSnapshot);
         progress.reconcile(currentSnapshot);
         for (ResourceLocation initial : currentSnapshot.graph().initialQuests()) {
             if (currentSnapshot.quests().containsKey(initial)
@@ -1139,7 +1136,7 @@ public final class StoryEngine {
         runTransaction(
             context,
             progress.activeQuests(),
-            difficultyKeyChanged || !before.equals(ProgressFingerprint.of(progress)),
+            migrated || difficultyKeyChanged || !before.equals(ProgressFingerprint.of(progress)),
             false
         );
         if (difficultyDriftedWhileOffline && !progress.activeQuests().isEmpty()) {
@@ -1304,12 +1301,7 @@ public final class StoryEngine {
                 context.effects()
             );
             replaySignals(context, signals, queue);
-            for (ResourceLocation unlocked : currentSnapshot.graph().outgoing(questId)) {
-                if (context.progress().getQuestState(unlocked) == QuestState.ACTIVE) {
-                    activateWatch(context, unlocked);
-                    queue.enqueue(unlocked);
-                }
-            }
+            advanceOutgoingQuests(context, questId, queue, queue::enqueue);
         } catch (RuntimeException exception) {
             LOGGER.error(
                 "Story quest transaction failed; completed state is not rolled back: "
@@ -1319,6 +1311,42 @@ public final class StoryEngine {
                 currentSnapshot.revision(),
                 exception
             );
+        }
+    }
+
+    private <P> void advanceOutgoingQuests(
+        TransactionContext<P> context,
+        ResourceLocation completedQuestId,
+        TransitionQueue queue,
+        Consumer<ResourceLocation> enqueueTarget
+    ) {
+        StoryRuntimeSnapshot currentSnapshot = context.snapshot();
+        Deque<ResourceLocation> frontier = new ArrayDeque<>(
+            currentSnapshot.graph().outgoing(completedQuestId));
+        Set<ResourceLocation> visited = new LinkedHashSet<>();
+        while (!frontier.isEmpty()) {
+            ResourceLocation candidate = frontier.removeFirst();
+            if (!visited.add(candidate) || !currentSnapshot.quests().containsKey(candidate)) {
+                continue;
+            }
+            QuestState state = context.progress().getQuestState(candidate);
+            if (state == QuestState.ACTIVE) {
+                activateWatch(context, candidate);
+                enqueueTarget.accept(candidate);
+            } else if (state == QuestState.COMPLETED) {
+                // Historical already-completed quest (e.g. migrated find_memory / heard_voice):
+                // skip without re-running its on_complete actions and unlock its next LOCKED edge.
+                for (ResourceLocation next : currentSnapshot.graph().outgoing(candidate)) {
+                    if (!visited.contains(next)) {
+                        QuestState nextState = context.progress().getQuestState(next);
+                        if (nextState == QuestState.LOCKED) {
+                            context.effects().unlockQuest(context.player(), next);
+                            activeTransactionPlayerMutated = true;
+                        }
+                        frontier.addLast(next);
+                    }
+                }
+            }
         }
     }
 

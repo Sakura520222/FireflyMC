@@ -5,6 +5,8 @@ import firefly520.fireflymc.story.definition.RequirementDefinition;
 import firefly520.fireflymc.story.definition.StoryDifficultyContext;
 import firefly520.fireflymc.story.engine.StoryEvent;
 import firefly520.fireflymc.story.engine.StoryEventType;
+import firefly520.fireflymc.story.progress.QuestState;
+import firefly520.fireflymc.story.progress.StoryAttachments;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -43,6 +45,20 @@ public final class StoryTriggers {
     public static void notifyActiveProgress(ServerPlayer player) {
         Objects.requireNonNull(player, "player");
         StoryEngine.instance().notifyActiveProgress(player);
+    }
+
+    public static QuestState questState(ServerPlayer player, ResourceLocation questId) {
+        Objects.requireNonNull(player, "player");
+        Objects.requireNonNull(questId, "questId");
+        return player.getData(StoryAttachments.PROGRESS.get()).getQuestState(questId);
+    }
+
+    public static boolean isQuestActive(ServerPlayer player, ResourceLocation questId) {
+        return questState(player, questId) == QuestState.ACTIVE;
+    }
+
+    public static boolean isQuestCompleted(ServerPlayer player, ResourceLocation questId) {
+        return questState(player, questId) == QuestState.COMPLETED;
     }
 
     public static void fireCustomEvent(

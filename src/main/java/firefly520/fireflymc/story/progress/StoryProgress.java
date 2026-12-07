@@ -47,6 +47,9 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
     private ResourceLocation trackedQuest;
     @Nullable
     private String lastDifficultyKey;
+    private int prologueMigrationVersion;
+    @Nullable
+    private CompoundTag legacyArchive;
 
     public StoryProgress() {
         this(questId -> LOGGER.warn(
@@ -289,6 +292,60 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
         return Collections.unmodifiableMap(result);
     }
 
+    public int prologueMigrationVersion() {
+        requireOwnerThread();
+        return prologueMigrationVersion;
+    }
+
+    public boolean setPrologueMigrationVersion(int version) {
+        requireOwnerThread();
+        if (version < 0) {
+            throw new IllegalArgumentException("version must not be negative");
+        }
+        if (prologueMigrationVersion == version) {
+            return false;
+        }
+        prologueMigrationVersion = version;
+        return true;
+    }
+
+    public Optional<CompoundTag> legacyArchive() {
+        requireOwnerThread();
+        return legacyArchive == null ? Optional.empty() : Optional.of(legacyArchive.copy());
+    }
+
+    public void setLegacyArchive(@Nullable CompoundTag archive) {
+        requireOwnerThread();
+        legacyArchive = (archive == null || archive.isEmpty()) ? null : archive.copy();
+    }
+
+    /** Migration-only hook to withdraw an active quest without completing it. */
+    public boolean deactivateForMigration(ResourceLocation questId) {
+        requireOwnerThread();
+        Objects.requireNonNull(questId, "questId");
+        boolean removed = activeQuests.remove(questId);
+        if (removed && questId.equals(trackedQuest)) {
+            trackedQuest = null;
+        }
+        return removed;
+    }
+
+    /** Migration-only hook to archive and remove a retired completed quest. */
+    public boolean removeCompletedForMigration(ResourceLocation questId) {
+        requireOwnerThread();
+        Objects.requireNonNull(questId, "questId");
+        return completedQuests.remove(questId);
+    }
+
+    /** Migration-only hook to clear persisted requirement entries for a retired quest. */
+    public boolean removeRequirementProgressForMigration(ResourceLocation questId) {
+        requireOwnerThread();
+        Objects.requireNonNull(questId, "questId");
+        boolean changed = counters.keySet().removeIf(key -> key.questId().equals(questId));
+        changed |= satisfied.removeIf(key -> key.questId().equals(questId));
+        return changed;
+    }
+
     public void reconcile(StoryRuntimeSnapshot snapshot) {
         requireOwnerThread();
         Objects.requireNonNull(snapshot, "snapshot");
@@ -342,6 +399,8 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
         encounters.clear();
         trackedQuest = null;
         lastDifficultyKey = null;
+        prologueMigrationVersion = 0;
+        legacyArchive = null;
         reconcile(snapshot);
         snapshot.graph().initialQuests().forEach(initial -> {
             if (snapshot.quests().containsKey(initial)
@@ -420,6 +479,12 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
             new TreeMap<>(encounters).forEach((name, checkpoint) ->
                 encountersTag.put(name, checkpoint.toNbt()));
             root.put("encounters", encountersTag);
+        }
+        if (prologueMigrationVersion > 0) {
+            root.putInt("migration_version", prologueMigrationVersion);
+        }
+        if (legacyArchive != null && !legacyArchive.isEmpty()) {
+            root.put("legacy_archive", legacyArchive.copy());
         }
 
         return root;
@@ -531,6 +596,25 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
             );
         }
 
+        int parsedMigrationVersion = 0;
+        if (tag.contains("migration_version")) {
+            if (tag.getTagType("migration_version") != Tag.TAG_INT) {
+                throw invalidType("migration_version", "an int");
+            }
+            parsedMigrationVersion = tag.getInt("migration_version");
+            if (parsedMigrationVersion < 0) {
+                throw new IllegalArgumentException("migration_version must not be negative");
+            }
+        }
+        @Nullable
+        CompoundTag parsedLegacyArchive = null;
+        if (tag.contains("legacy_archive")) {
+            CompoundTag rawArchive = optionalCompound(tag, "legacy_archive", "legacy_archive");
+            if (!rawArchive.isEmpty()) {
+                parsedLegacyArchive = rawArchive.copy();
+            }
+        }
+
         completedQuests.clear();
         completedQuests.addAll(parsedCompleted);
         activeQuests.clear();
@@ -547,6 +631,8 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
         encounters.clear();
         encounters.putAll(parsedEncounters);
         lastDifficultyKey = parsedLastDifficulty;
+        prologueMigrationVersion = parsedMigrationVersion;
+        legacyArchive = parsedLegacyArchive;
         warnedDeletedQuests.clear();
     }
 
