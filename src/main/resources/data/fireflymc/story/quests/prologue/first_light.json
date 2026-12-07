@@ -7,9 +7,7 @@
   "initial": true,
   "requirements": [],
   "on_complete": [
-    {"type": "fireflymc:show_title", "title": {"translate": "story.fireflymc.prologue.title", "color": "#8EEDE2"}, "subtitle": {"translate": "story.fireflymc.prologue.subtitle"}, "fade_in": 20, "stay": 80, "fade_out": 20},
     {"type": "fireflymc:send_message", "text": {"translate": "story.fireflymc.prologue.open"}},
-    {"type": "fireflymc:send_message", "text": {"translate": "story.fireflymc.prologue.verify_route.hint", "color": "aqua"}},
     {"type": "fireflymc:unlock_quest", "quest": "fireflymc:prologue/verify_route"}
   ]
 }

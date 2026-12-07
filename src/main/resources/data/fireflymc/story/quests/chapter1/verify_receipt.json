@@ -48,7 +48,6 @@
   },
   "on_complete": [
     { "type": "fireflymc:set_flag", "flag": "chapter1.completed", "value": true, "scope": "player" },
-    { "type": "fireflymc:show_title", "title": { "translate": "story.fireflymc.chapter1.ending.title", "color": "#8EEDE2" }, "subtitle": { "translate": "story.fireflymc.chapter1.ending.subtitle" }, "fade_in": 20, "stay": 100, "fade_out": 40 },
     { "type": "fireflymc:send_message", "text": { "translate": "story.fireflymc.chapter1.ending.body" } },
     { "type": "fireflymc:play_sound", "sound": "minecraft:ui.toast.challenge_complete", "volume": 0.9, "pitch": 1.0 }
   ]

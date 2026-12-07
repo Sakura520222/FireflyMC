@@ -31,6 +31,7 @@ import firefly520.fireflymc.story.chapter1.Chapter1Runtime;
 import firefly520.fireflymc.story.prologue.PrologueMigration;
 import firefly520.fireflymc.story.prologue.PrologueRuntime;
 import firefly520.fireflymc.story.sync.StorySyncService;
+import firefly520.fireflymc.story.title.StoryTitleDirector;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.ArrayDeque;
@@ -421,6 +422,9 @@ public final class StoryEngine {
         Set<ResourceLocation> work = new LinkedHashSet<>();
         try {
             context.progress().complete(quest);
+            if (context.player() instanceof ServerPlayer) {
+                StoryTitleDirector.instance().onQuestCompleted(context.playerId(), quest, context.progress());
+            }
             watches(context.playerId()).deactivate(context.playerId(), quest);
             List<StorySignal> signals = actionExecutor.executeAll(
                 quest,
@@ -710,6 +714,7 @@ public final class StoryEngine {
         dirtyPlayers.remove(playerId);
         pendingEvents.removeIf(pending -> pending.playerId().equals(playerId));
         StoryBookService.instance().cleanupPlayer(playerId);
+        StoryTitleDirector.instance().cleanupPlayer(playerId);
     }
 
     StoryDifficultyContext currentDifficulty(MinecraftServer server) {
@@ -779,6 +784,25 @@ public final class StoryEngine {
             currentSink::markDirty,
             currentDifficulty
         ));
+        if (storyEnabled) {
+            long tick = server.getTickCount();
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                boolean open = sessionOpen.test(player);
+                StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+                StoryTitleDirector.instance().tickPlayer(new StoryTitleDirector.TitlePort() {
+                    @Override public UUID playerId() { return player.getUUID(); }
+                    @Override public StoryProgress progress() { return progress; }
+                    @Override public StoryDifficultyContext difficulty() { return currentDifficulty; }
+                    @Override public boolean sessionOpen() { return open; }
+                    @Override public boolean playerAlive() { return player.isAlive() && !player.isRemoved(); }
+                    @Override public long currentTick() { return tick; }
+                    @Override public void showTitle(StoryTitleDirector.TitleBeat beat) {
+                        StoryTitleDirector.sendVanillaTitle(player, beat);
+                    }
+                    @Override public void markProgressDirty() { currentSink.markDirty(player); }
+                });
+            }
+        }
     }
 
     private List<TransactionContext<ServerPlayer>> openProductionContexts(
@@ -867,6 +891,7 @@ public final class StoryEngine {
         lastDifficultyContext = null;
         syncSink = player -> {};
         StoryBookService.instance().clearAll();
+        StoryTitleDirector.instance().clearAll();
     }
 
     /**
@@ -1314,6 +1339,9 @@ public final class StoryEngine {
 
             // State is finalized before best-effort actions and is never rolled back.
             context.progress().complete(questId);
+            if (context.player() instanceof ServerPlayer) {
+                StoryTitleDirector.instance().onQuestCompleted(context.playerId(), questId, context.progress());
+            }
             activeTransactionPlayerMutated = true;
             watches(context.playerId()).deactivate(context.playerId(), questId);
             List<StorySignal> signals = actionExecutor.executeAll(
