@@ -26,6 +26,7 @@ import firefly520.fireflymc.story.progress.StoryProgress;
 import firefly520.fireflymc.story.progress.WorldStoryState;
 import firefly520.fireflymc.story.chapter1.Chapter1Entry;
 import firefly520.fireflymc.story.chapter1.Chapter1Ids;
+import firefly520.fireflymc.story.chapter1.Chapter1Runtime;
 import firefly520.fireflymc.story.prologue.PrologueMigration;
 import firefly520.fireflymc.story.prologue.PrologueRuntime;
 import firefly520.fireflymc.story.sync.StorySyncService;
@@ -152,6 +153,7 @@ public final class StoryEngine {
         instance().setSyncSink(StorySyncService.instance());
         StorySyncService.attachSnapshotSource(instance()::snapshot);
         PrologueRuntime.register();
+        Chapter1Runtime.register();
     }
 
     public static void onConfigReload(boolean enabled) {
