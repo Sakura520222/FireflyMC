@@ -1,0 +1,14 @@
+{
+  "chapter": "fireflymc:diff_test",
+  "title": {
+    "text": "测试起点"
+  },
+  "initial": true,
+  "requirements": [],
+  "on_complete": [
+    {
+      "type": "fireflymc:unlock_quest",
+      "quest": "fireflymc:diff_test/trial_night"
+    }
+  ]
+}
