@@ -4,9 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import firefly520.fireflymc.story.chapter1.Chapter1FixtureRole;
+import firefly520.fireflymc.story.chapter1.Chapter1WorldSites;
 import firefly520.fireflymc.story.definition.StoryDifficultyContext;
 import firefly520.fireflymc.story.definition.StoryDifficultyTier;
+import firefly520.fireflymc.story.progress.QuestState;
 import firefly520.fireflymc.story.progress.StoryProgress;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +47,7 @@ class PrologueContraptionTest {
         PrologueHintTracker hints = new PrologueHintTracker();
         PrologueContraptionService service = new PrologueContraptionService(hints);
         TestPort port = new TestPort(PLAYER_A, StoryDifficultyContext.of(StoryDifficultyTier.NORMAL, true));
+        port.progress.activate(PrologueIds.QUEST_VERIFY_ROUTE);
 
         // 1st premature Stage 1 entry attempt: one short Tier-1 hint, no Tier-2 target hint.
         assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
@@ -89,10 +99,23 @@ class PrologueContraptionTest {
         service.interact(PrologueFixtureRole.S1_INVERTED_SIGN, port);
         service.interact(PrologueFixtureRole.S1_PIER_LANDMARK, port);
         service.interact(PrologueFixtureRole.S1_SLOPE_LANDMARK, port);
+        port.messages.clear();
         assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_PROGRESS,
             service.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port));
         assertEquals(0, hints.failureCount(PLAYER_A, "s1_entry"));
         assertTrue(port.events.contains(PrologueIds.EVT_S1_CONFIRM_ENTRY));
+        assertEquals(1, port.messages.size(), "Entry confirmed message emits exactly once");
+
+        // Repeat right-clicks on S1_SHAFT_ENTRY must NEVER replay "entry_confirmed"!
+        port.messages.clear();
+        int eventsBefore = port.events.size();
+        for (int i = 0; i < 4; i++) {
+            port.tick += 50L;
+            assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_PROGRESS,
+                service.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port));
+        }
+        assertTrue(port.messages.isEmpty(), "Repeated entry clicks must never repeat success message");
+        assertEquals(eventsBefore, port.events.size(), "Repeated entry clicks must not duplicate events");
     }
 
     @Test
@@ -132,6 +155,7 @@ class PrologueContraptionTest {
     void stageTwoPulleyKickbackAndVaultDispensingRespectLegacyShardHistory() {
         PrologueContraptionService service = new PrologueContraptionService(new PrologueHintTracker());
         TestPort newPlayer = new TestPort(PLAYER_A, StoryDifficultyContext.of(StoryDifficultyTier.NORMAL, true));
+        newPlayer.progress.activate(PrologueIds.QUEST_OPEN_VAULT);
 
         // Operating pulley before checking workbench & both brakes kicks back safely to ledge.
         assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
@@ -149,9 +173,17 @@ class PrologueContraptionTest {
             service.interact(PrologueFixtureRole.S2_ECHO_VAULT, newPlayer));
         assertEquals(1, newPlayer.dispensedShards, "new player receives real echo shard from vault");
 
+        // Repeated vault clicks must never dispense a second echo shard or replay chat!
+        newPlayer.messages.clear();
+        assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_PROGRESS,
+            service.interact(PrologueFixtureRole.S2_ECHO_VAULT, newPlayer));
+        assertEquals(1, newPlayer.dispensedShards, "vault must never dispense duplicate echo shards");
+        assertTrue(newPlayer.messages.isEmpty(), "vault must not replay success message on repeat click");
+
         // Legacy player with FLAG_LEGACY_SHARD_RETAINED reads vault transfer log without duplicate shard.
         TestPort legacyPlayer = new TestPort(UUID.randomUUID(),
             StoryDifficultyContext.of(StoryDifficultyTier.PEACEFUL, false));
+        legacyPlayer.progress.activate(PrologueIds.QUEST_OPEN_VAULT);
         legacyPlayer.progress.setFlag(PrologueIds.FLAG_LEGACY_SHARD_RETAINED, true);
         service.interact(PrologueFixtureRole.S2_WORKBENCH_BOARD, legacyPlayer);
         service.interact(PrologueFixtureRole.S2_PULLEY_CRANK, legacyPlayer);
@@ -165,6 +197,7 @@ class PrologueContraptionTest {
     void stageThreeEnforcesLiveWoolGapAndHardReverseBackfeedCheck() {
         PrologueContraptionService service = new PrologueContraptionService(new PrologueHintTracker());
         TestPort port = new TestPort(PLAYER_A, StoryDifficultyContext.of(StoryDifficultyTier.HARD, true));
+        port.progress.activate(PrologueIds.QUEST_CALIBRATE_AND_RETURN);
         port.progress.activate(PrologueIds.QUEST_SEPARATE_PLAYBACK);
 
         // Forward send without wool fails and never emits verify_order.
@@ -195,6 +228,7 @@ class PrologueContraptionTest {
     void stageFourSluiceHandlesWaterSurgePreservesVerifiedStatesAndCompletesHardNoSpawning() {
         PrologueContraptionService service = new PrologueContraptionService(new PrologueHintTracker());
         TestPort port = new TestPort(PLAYER_A, StoryDifficultyContext.of(StoryDifficultyTier.HARD, false));
+        port.progress.activate(PrologueIds.QUEST_RECOVER_CORE);
 
         // Read prototype, then pull lower pulley lock BEFORE isolating backflow -> water surge!
         service.interact(PrologueFixtureRole.S4_SLUICE_PROTOTYPE, port);
@@ -225,6 +259,7 @@ class PrologueContraptionTest {
     void stageFiveRadioEnforcesCoreDualIndicatorsAndHardBackupPower() {
         PrologueContraptionService service = new PrologueContraptionService(new PrologueHintTracker());
         TestPort port = new TestPort(PLAYER_A, StoryDifficultyContext.of(StoryDifficultyTier.HARD, true));
+        port.progress.activate(PrologueIds.QUEST_CALIBRATE_AND_RETURN);
 
         // Cannot install core before Stage 4 core recovery.
         assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
@@ -272,6 +307,89 @@ class PrologueContraptionTest {
         assertTrue(saved.getCompound("fixtures").contains("S5_SURFACE_EXIT_LAMP"));
         assertTrue(saved.getCompound("arena_slots").contains("0"));
         assertTrue(saved.getCompound("arena_slots").contains("1"));
+        assertTrue(saved.contains("protected_blocks"), "Protected blocks must persist in SavedData");
+        assertTrue(original.isProtectedBlock(new BlockPos(12, 65, 22)));
+        original.bindFixture(PrologueFixtureRole.S3_WOOL_GAP_1, new BlockPos(40, 41, 21));
+        assertFalse(original.isProtectedBlock(new BlockPos(40, 41, 21)),
+            "Stage 3 wool gap must remain editable by players");
+
+        Chapter1WorldSites ch1 = new Chapter1WorldSites();
+        ch1.markInitialized(false, "RLY-04", ResourceLocation.parse("minecraft:overworld"),
+            new BlockPos(0, 64, 0), new BlockPos(2, 65, 9), new BlockPos(9, 72, 2),
+            new BlockPos(5, 65, 5), new BlockPos(1, 65, 2), new BlockPos(6, 65, 11));
+        ch1.bindFixture(Chapter1FixtureRole.S3_HOST_VERDICT, new BlockPos(4, 66, 1));
+        assertTrue(ch1.isProtectedBlock(new BlockPos(4, 66, 1)));
+        assertFalse(ch1.isProtectedBlock(new BlockPos(100, 64, 100)));
+    }
+
+    @Test
+    void stageGatingBlocksPrematureStageTwoAndPersistentHintsNeverReplayAcrossRelogin() {
+        PrologueHintTracker session1Hints = new PrologueHintTracker();
+        PrologueContraptionService session1 = new PrologueContraptionService(session1Hints);
+        TestPort port = new TestPort(PLAYER_A, StoryDifficultyContext.of(StoryDifficultyTier.EASY, true));
+        port.progress.activate(PrologueIds.QUEST_VERIFY_ROUTE);
+
+        // Trying Stage 2 while Stage 1 is still active MUST fail and emit zero Stage 2 events!
+        assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
+            session1.interact(PrologueFixtureRole.S2_WORKBENCH_BOARD, port));
+        assertFalse(port.events.contains(PrologueIds.EVT_S2_READ_WORKBENCH),
+            "Locked Stage 2 must never emit events while Stage 1 is active");
+
+        // Trigger Tier-1 failure hint + stall hint + site announcement in session 1.
+        port.messages.clear();
+        assertTrue(PrologueHintTracker.claimSiteAnnouncement(port.progress, "10,64,20"));
+        assertFalse(PrologueHintTracker.claimSiteAnnouncement(port.progress, "10,64,20"),
+            "Site announcement must only claim once for the same coordinates");
+        session1.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port);
+        assertEquals(1, port.messages.size(), "First premature entry emits 1 Tier-1 hint");
+
+        long stallStart = 200L;
+        assertFalse(session1Hints.shouldSendStallHint(PLAYER_A, "s1:EASY:00000", stallStart, port.progress));
+        assertTrue(session1Hints.shouldSendStallHint(
+            PLAYER_A, "s1:EASY:00000", stallStart + PrologueHintTracker.STALL_TICKS_BEFORE_HINT, port.progress));
+
+        // Simulate full logout & relogin with a brand new PrologueHintTracker instance (persisted progress only)!
+        PrologueHintTracker session2Hints = new PrologueHintTracker();
+        PrologueContraptionService session2 = new PrologueContraptionService(session2Hints);
+        port.messages.clear();
+        port.tick = 10000L;
+
+        assertFalse(PrologueHintTracker.claimSiteAnnouncement(port.progress, "10,64,20"),
+            "Relogin must never replay camp coordinate banner");
+        session2.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port);
+        assertTrue(port.messages.isEmpty(),
+            "Relogin must never replay Tier-1 hint for unchanged state");
+        assertFalse(session2Hints.shouldSendStallHint(PLAYER_A, "s1:EASY:00000", 10000L, port.progress));
+        assertFalse(session2Hints.shouldSendStallHint(
+            PLAYER_A, "s1:EASY:00000", 10000L + PrologueHintTracker.STALL_TICKS_BEFORE_HINT, port.progress),
+            "Relogin must never replay stall hint for unchanged state");
+    }
+
+    @Test
+    void bilingualLangResourcesContainAllProtectionRepairAndDirectionalKeys() throws IOException {
+        JsonObject zh = JsonParser.parseString(
+            Files.readString(Path.of("src/main/resources/assets/fireflymc/lang/zh_cn.json"), StandardCharsets.UTF_8))
+            .getAsJsonObject();
+        JsonObject en = JsonParser.parseString(
+            Files.readString(Path.of("src/main/resources/assets/fireflymc/lang/en_us.json"), StandardCharsets.UTF_8))
+            .getAsJsonObject();
+
+        List<String> requiredKeys = List.of(
+            "story.fireflymc.protection.cannot_break",
+            "story.fireflymc.prologue.site.stage_locked",
+            "story.fireflymc.prologue.site.repaired",
+            "story.fireflymc.prologue.s2.pulley_target.peaceful",
+            "story.fireflymc.prologue.s2.pulley_target.easy",
+            "story.fireflymc.prologue.s2.pulley_target.normal",
+            "story.fireflymc.prologue.s2.pulley_target.hard",
+            "story.fireflymc.chapter1.s4.readout_status",
+            "story.fireflymc.chapter1.s4.state_isolated",
+            "story.fireflymc.chapter1.s4.state_connected"
+        );
+        for (String key : requiredKeys) {
+            assertTrue(zh.has(key) && !zh.get(key).getAsString().isBlank(), "Missing zh_cn key: " + key);
+            assertTrue(en.has(key) && !en.get(key).getAsString().isBlank(), "Missing en_us key: " + key);
+        }
     }
 
     private static boolean hasKey(List<Component> messages, String expectedKey) {

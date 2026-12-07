@@ -156,7 +156,9 @@ public final class StoryOnboardingGameTests {
             try (PlayerSession alpha = new PlayerSession(helper, UUID.randomUUID(), "hint-alpha", true)) {
                 runPendingTasksAndFlush(server);
                 PrologueRuntime runtime = PrologueRuntime.instance();
-                runtime.ensureSitesForPlayer(alpha.player);
+                PrologueWorldSites built = runtime.ensureSitesForPlayer(alpha.player);
+                net.minecraft.core.BlockPos entryPos = built.posOf(PrologueFixtureRole.S1_SHAFT_ENTRY).orElseThrow();
+                alpha.player.setPos(entryPos.getX() + 0.5D, entryPos.getY(), entryPos.getZ() + 1.5D);
 
                 // First premature click registers attempt #1.
                 helper.assertValueEqual(

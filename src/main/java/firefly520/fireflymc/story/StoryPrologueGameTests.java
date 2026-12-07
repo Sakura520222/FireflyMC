@@ -3,6 +3,9 @@ package firefly520.fireflymc.story;
 import com.mojang.authlib.GameProfile;
 import firefly520.fireflymc.network.ModPayloadHandler;
 import firefly520.fireflymc.story.adapter.StoryGameEvents;
+import firefly520.fireflymc.story.chapter1.Chapter1FixtureRole;
+import firefly520.fireflymc.story.chapter1.Chapter1Runtime;
+import firefly520.fireflymc.story.chapter1.Chapter1WorldSites;
 import firefly520.fireflymc.story.progress.QuestState;
 import firefly520.fireflymc.story.progress.RequirementProgressKey;
 import firefly520.fireflymc.story.progress.StoryAttachments;
@@ -14,17 +17,23 @@ import firefly520.fireflymc.story.prologue.PrologueEncounterService;
 import firefly520.fireflymc.story.prologue.PrologueFixtureRole;
 import firefly520.fireflymc.story.prologue.PrologueIds;
 import firefly520.fireflymc.story.prologue.PrologueRuntime;
+import firefly520.fireflymc.story.prologue.PrologueSiteBuilder;
 import firefly520.fireflymc.story.prologue.PrologueWorldSites;
 import firefly520.fireflymc.story.sync.StorySyncService;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -32,13 +41,26 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.WrittenBookContent;
+import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.LecternBlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityMobGriefingEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
+import net.neoforged.neoforge.event.level.PistonEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.connection.ConnectionType;
@@ -88,17 +110,17 @@ public final class StoryPrologueGameTests {
                 helper.assertTrue(built.posOf(PrologueFixtureRole.S4_COMBAT_START_BELL).isPresent(),
                     "Stage 4 combat bell must be bound");
 
-                // Stage 1 (Normal): premature entry fails; full landmarks pass.
+                // Stage 1 (Normal): premature entry fails; full landmarks pass (moving physically to each fixture).
                 helper.assertValueEqual(
-                    runtime.interactFixture(alpha.player, PrologueFixtureRole.S1_SHAFT_ENTRY),
+                    interactAt(runtime, built, alpha.player, PrologueFixtureRole.S1_SHAFT_ENTRY),
                     PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
                     "premature Stage 1 entry must fail"
                 );
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S1_CAMP_BOARD);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S1_INVERTED_SIGN);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S1_PIER_LANDMARK);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S1_SLOPE_LANDMARK);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S1_SHAFT_ENTRY);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S1_CAMP_BOARD);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S1_INVERTED_SIGN);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S1_PIER_LANDMARK);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S1_SLOPE_LANDMARK);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S1_SHAFT_ENTRY);
                 runPendingTasksAndFlush(server);
                 helper.assertValueEqual(progressA.getQuestState(PrologueIds.QUEST_VERIFY_ROUTE),
                     QuestState.COMPLETED, "Stage 1 completes under Normal");
@@ -106,11 +128,11 @@ public final class StoryPrologueGameTests {
                     QuestState.ACTIVE, "Stage 2 activates");
 
                 // Stage 2 (Normal): workbench + east/west brakes + pulley + vault dispenses real echo shard.
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S2_WORKBENCH_BOARD);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S2_BRAKE_EAST);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S2_BRAKE_WEST);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S2_PULLEY_CRANK);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S2_ECHO_VAULT);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S2_WORKBENCH_BOARD);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S2_BRAKE_EAST);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S2_BRAKE_WEST);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S2_PULLEY_CRANK);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S2_ECHO_VAULT);
                 runPendingTasksAndFlush(server);
                 helper.assertValueEqual(progressA.getQuestState(PrologueIds.QUEST_OPEN_VAULT),
                     QuestState.COMPLETED, "Stage 2 vault opens");
@@ -138,10 +160,10 @@ public final class StoryPrologueGameTests {
                     QuestState.ACTIVE, "Stage 3 activates");
 
                 // Stage 3 (Normal): forward send fails until real wool blocks seal the bypass gap.
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S3_TIMING_ARCHIVE);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S3_SCULK_TUNER);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S3_TIMING_ARCHIVE);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S3_SCULK_TUNER);
                 helper.assertValueEqual(
-                    runtime.interactFixture(alpha.player, PrologueFixtureRole.S3_FORWARD_CRANK),
+                    interactAt(runtime, built, alpha.player, PrologueFixtureRole.S3_FORWARD_CRANK),
                     PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
                     "Stage 3 forward send must fail while bypass gap is unsealed"
                 );
@@ -149,7 +171,7 @@ public final class StoryPrologueGameTests {
                     Blocks.WHITE_WOOL.defaultBlockState(), Block.UPDATE_ALL);
                 overworld.setBlock(built.posOf(PrologueFixtureRole.S3_WOOL_GAP_2).orElseThrow(),
                     Blocks.WHITE_WOOL.defaultBlockState(), Block.UPDATE_ALL);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S3_FORWARD_CRANK);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S3_FORWARD_CRANK);
                 runPendingTasksAndFlush(server);
                 helper.assertValueEqual(progressA.getQuestState(PrologueIds.QUEST_SEPARATE_PLAYBACK),
                     QuestState.COMPLETED, "Stage 3 completes after real wool sealing & forward test");
@@ -157,9 +179,9 @@ public final class StoryPrologueGameTests {
                     QuestState.ACTIVE, "Stage 4 activates");
 
                 // Stage 4 (Normal Combat): observe + retreat -> start controlled encounter.
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S4_COMBAT_OBSERVE);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S4_COMBAT_RETREAT);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S4_COMBAT_START_BELL);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_OBSERVE);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_RETREAT);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_START_BELL);
                 runPendingTasksAndFlush(server);
 
                 PrologueEncounterService.ActiveEncounter active =
@@ -201,7 +223,7 @@ public final class StoryPrologueGameTests {
                 // Switch back to Normal and re-enter -> resumes at saved HP!
                 server.setDifficulty(Difficulty.NORMAL, true);
                 runPendingTasksAndFlush(server);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S4_COMBAT_START_BELL);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_START_BELL);
                 runPendingTasksAndFlush(server);
                 PrologueEncounterService.ActiveEncounter resumed =
                     runtime.encounters().activeEncounter(alpha.player.getUUID()).orElseThrow();
@@ -222,8 +244,8 @@ public final class StoryPrologueGameTests {
                 );
                 helper.assertTrue(bossLoot.isEmpty(),
                     "Controlled story guardian must not drop native farmable loot");
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S4_COMBAT_CORE_SAFETY);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S4_CORE_PEDESTAL_COMBAT);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_CORE_SAFETY);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_CORE_PEDESTAL_COMBAT);
                 runPendingTasksAndFlush(server);
                 helper.assertValueEqual(progressA.getQuestState(PrologueIds.QUEST_RECOVER_CORE),
                     QuestState.COMPLETED, "Stage 4 completes after boss defeat, safety, and core claim");
@@ -232,10 +254,10 @@ public final class StoryPrologueGameTests {
 
                 // Stage 5 (Normal Radio): install -> probe -> dual indicators -> surface exit!
                 int breadBefore = alpha.player.getInventory().countItem(Items.BREAD);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S5_RADIO_CORE_SLOT);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S5_RADIO_PROBE_CRANK);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S5_RADIO_DUAL_DISPLAY);
-                runtime.interactFixture(alpha.player, PrologueFixtureRole.S5_SURFACE_EXIT_LAMP);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S5_RADIO_CORE_SLOT);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S5_RADIO_PROBE_CRANK);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S5_RADIO_DUAL_DISPLAY);
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S5_SURFACE_EXIT_LAMP);
                 runPendingTasksAndFlush(server);
 
                 helper.assertValueEqual(progressA.getQuestState(PrologueIds.QUEST_CALIBRATE_AND_RETURN),
@@ -309,15 +331,15 @@ public final class StoryPrologueGameTests {
                 );
 
                 // Complete Stage 1 & Stage 2 under Peaceful -> skips find_memory & heard_voice straight to Stage 3!
-                runtime.ensureSitesForPlayer(legacy.player);
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S1_CAMP_BOARD);
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S1_PIER_LANDMARK);
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S1_SHAFT_ENTRY);
+                PrologueWorldSites built = runtime.ensureSitesForPlayer(legacy.player);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S1_CAMP_BOARD);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S1_PIER_LANDMARK);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S1_SHAFT_ENTRY);
                 runPendingTasksAndFlush(server);
 
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S2_WORKBENCH_BOARD);
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S2_PULLEY_CRANK);
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S2_ECHO_VAULT);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S2_WORKBENCH_BOARD);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S2_PULLEY_CRANK);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S2_ECHO_VAULT);
                 runPendingTasksAndFlush(server);
 
                 helper.assertValueEqual(lp.getQuestState(PrologueIds.QUEST_OPEN_VAULT),
@@ -332,19 +354,19 @@ public final class StoryPrologueGameTests {
                     QuestState.ACTIVE, "Stage 4 active under Peaceful");
 
                 // Wrong order: pulley before backflow isolation triggers surge kickback.
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S4_SLUICE_PROTOTYPE);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S4_SLUICE_PROTOTYPE);
                 helper.assertValueEqual(
-                    runtime.interactFixture(legacy.player, PrologueFixtureRole.S4_SLUICE_PULLEY_LOCK),
+                    interactAt(runtime, built, legacy.player, PrologueFixtureRole.S4_SLUICE_PULLEY_LOCK),
                     PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
                     "Reversed sluice sequence must fail safely"
                 );
 
                 // Correct Peaceful sluice sequence!
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S4_SLUICE_BACKFLOW_VALVE);
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S4_SLUICE_PULLEY_LOCK);
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S4_SLUICE_WATER_GAUGE);
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S4_CORE_PEDESTAL_SLUICE);
-                runtime.interactFixture(legacy.player, PrologueFixtureRole.S4_SLUICE_BYPASS_VALVE);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S4_SLUICE_BACKFLOW_VALVE);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S4_SLUICE_PULLEY_LOCK);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S4_SLUICE_WATER_GAUGE);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S4_CORE_PEDESTAL_SLUICE);
+                interactAt(runtime, built, legacy.player, PrologueFixtureRole.S4_SLUICE_BYPASS_VALVE);
                 runPendingTasksAndFlush(server);
 
                 helper.assertValueEqual(lp.getQuestState(PrologueIds.QUEST_RECOVER_CORE),
@@ -388,6 +410,404 @@ public final class StoryPrologueGameTests {
             world.setDirty();
         }
         helper.succeed();
+    }
+
+    @GameTest(template = "story_empty", batch = "story-prologue-real-site", timeoutTicks = 600)
+    public static void realSiteConnectivityProximityGatingSymbolicSignsAndNoReloginReplay(
+        GameTestHelper helper
+    ) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel overworld = server.overworld();
+        WorldStoryState world = WorldStoryState.get(server);
+        PrologueWorldSites sites = PrologueWorldSites.get(server);
+        CompoundTag worldBefore = world.serializeNBT(server.registryAccess());
+        Difficulty difficultyBefore = server.getWorldData().getDifficulty();
+        UUID playerId = UUID.randomUUID();
+
+        try {
+            sites.clear();
+            PrologueRuntime.instance().hintTracker().clearAll();
+            server.setDifficulty(Difficulty.EASY, true);
+            runPendingTasksAndFlush(server);
+
+            BlockPos anchor = new BlockPos(120, 64, 120);
+            // 1. Build complete real fallback site (natural search disabled) & assert full integrity!
+            PrologueWorldSites built = PrologueSiteBuilder.ensureSitesBuilt(overworld, anchor, false);
+            PrologueSiteBuilder.IntegrityReport report =
+                PrologueSiteBuilder.validateSiteIntegrity(overworld, built);
+            helper.assertTrue(report.valid(),
+                "Real fallback Prologue site must pass full connectivity & integrity validation: "
+                    + String.join("; ", report.failures()));
+
+            BlockPos camp = built.campOrigin().orElseThrow();
+            BlockPos mine = built.mineOrigin().orElseThrow();
+            helper.assertTrue(mine.getY() >= overworld.getMinBuildHeight() + 6,
+                "Mineshaft must stay well above bedrock");
+            helper.assertTrue(mine.getY() <= camp.getY() - PrologueSiteBuilder.MIN_SHAFT_DEPTH,
+                "Mineshaft must sit underground below Windbreak Camp");
+
+            // Assert spread-out Stage 1 landmarks (never cramped into one tiny box).
+            BlockPos boardPos = built.posOf(PrologueFixtureRole.S1_CAMP_BOARD).orElseThrow();
+            BlockPos signPos = built.posOf(PrologueFixtureRole.S1_INVERTED_SIGN).orElseThrow();
+            BlockPos pierPos = built.posOf(PrologueFixtureRole.S1_PIER_LANDMARK).orElseThrow();
+            helper.assertTrue(boardPos.distManhattan(signPos) >= 10,
+                "West broken-rail signpost must be genuinely separated from camp board");
+            helper.assertTrue(boardPos.distManhattan(pierPos) >= 12,
+                "Northeast bridge pier must be genuinely separated from camp board");
+
+            // Assert NO hardcoded English prose in world signs or notice board books!
+            assertSymbolicBoardAndSignText(helper, overworld, built);
+
+            // 2. Real Easy playthrough with proximity check, Stage 1 gating, zero success spam & relogin check.
+            PrologueRuntime runtime = PrologueRuntime.instance();
+            try (PlayerSession session = new PlayerSession(helper, playerId, "prol-real-easy")) {
+                runPendingTasksAndFlush(server);
+                session.drainChat();
+
+                // Announce camp once while Stage 1 is active; repeated call emits zero.
+                runtime.ensureSitesForPlayer(session.player);
+                helper.assertValueEqual(session.drainChat().size(), 1,
+                    "Camp coordinate announcement should emit once while Stage 1 is active");
+                runtime.ensureSitesForPlayer(session.player);
+                helper.assertTrue(session.drainChat().isEmpty(),
+                    "Repeated ensureSitesForPlayer must not re-announce camp coordinates");
+
+                // Far from camp board -> proximity gate rejects interaction!
+                session.player.setPos(boardPos.getX() + 25.0D, boardPos.getY(), boardPos.getZ() + 25.0D);
+                helper.assertValueEqual(
+                    runtime.interactFixture(session.player, PrologueFixtureRole.S1_CAMP_BOARD),
+                    PrologueContraptionService.InteractionOutcome.IGNORED,
+                    "Interacting far from a fixture must be ignored server-side"
+                );
+
+                // Standing at entry crank WITHOUT visiting Easy landmarks -> blocked!
+                helper.assertValueEqual(
+                    interactAt(runtime, built, session.player, PrologueFixtureRole.S1_SHAFT_ENTRY),
+                    PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
+                    "Premature Stage 1 entry crank must block progression"
+                );
+                helper.assertValueEqual(session.progress().getQuestState(PrologueIds.QUEST_VERIFY_ROUTE),
+                    QuestState.ACTIVE, "Stage 1 stays ACTIVE until landmarks are visited");
+
+                // Trying to skip straight to Stage 2 workbench while Stage 1 is active -> blocked!
+                helper.assertValueEqual(
+                    interactAt(runtime, built, session.player, PrologueFixtureRole.S2_WORKBENCH_BOARD),
+                    PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
+                    "Stage 2 workbench must be locked while Stage 1 is still active"
+                );
+
+                // Visit Easy landmarks one by one at their actual world positions.
+                session.drainChat();
+                interactAt(runtime, built, session.player, PrologueFixtureRole.S1_CAMP_BOARD);
+                interactAt(runtime, built, session.player, PrologueFixtureRole.S1_INVERTED_SIGN);
+                interactAt(runtime, built, session.player, PrologueFixtureRole.S1_PIER_LANDMARK);
+                helper.assertValueEqual(session.progress().getQuestState(PrologueIds.QUEST_VERIFY_ROUTE),
+                    QuestState.ACTIVE, "Landmarks alone wait for shaft entry confirmation");
+
+                // Confirm shaft entry -> Stage 1 completes, Stage 2 activates, entry_confirmed sent ONCE!
+                session.drainChat();
+                interactAt(runtime, built, session.player, PrologueFixtureRole.S1_SHAFT_ENTRY);
+                runPendingTasksAndFlush(server);
+                helper.assertValueEqual(session.progress().getQuestState(PrologueIds.QUEST_VERIFY_ROUTE),
+                    QuestState.COMPLETED, "Stage 1 completes after Easy landmarks + entry crank");
+                helper.assertValueEqual(session.progress().getQuestState(PrologueIds.QUEST_OPEN_VAULT),
+                    QuestState.ACTIVE, "Stage 2 activates");
+
+                List<Component> completionChat = session.drainChat();
+                long entryConfirmedCount = completionChat.stream()
+                    .filter(c -> c.toString().contains("story.fireflymc.prologue.s1.entry_confirmed"))
+                    .count();
+                helper.assertValueEqual((int) entryConfirmedCount, 1,
+                    "entry_confirmed must be sent exactly once");
+
+                // Repeated right-clicks on entry crank & clues MUST send zero replay messages!
+                for (int i = 0; i < 4; i++) {
+                    interactAt(runtime, built, session.player, PrologueFixtureRole.S1_SHAFT_ENTRY);
+                }
+                interactAt(runtime, built, session.player, PrologueFixtureRole.S1_CAMP_BOARD);
+                interactAt(runtime, built, session.player, PrologueFixtureRole.S1_INVERTED_SIGN);
+                runPendingTasksAndFlush(server);
+                helper.assertTrue(session.drainChat().isEmpty(),
+                    "Repeated clicks on completed Stage 1 entry/clues must emit zero chat messages");
+            }
+
+            // 3. Relogin with the same player UUID -> MUST NOT replay clues, camp coords, or stage prompts!
+            try (PlayerSession relog = new PlayerSession(helper, playerId, "prol-real-easy")) {
+                runPendingTasksAndFlush(server);
+                runtime.ensureSitesForPlayer(relog.player);
+                List<Component> relogChat = relog.drainChat();
+                boolean replayedAnything = relogChat.stream().anyMatch(c -> {
+                    String s = c.toString();
+                    return s.contains("story.fireflymc.prologue.s1.")
+                        || s.contains("story.fireflymc.prologue.site.bound_")
+                        || s.contains("story.fireflymc.difficulty.active_quest");
+                });
+                helper.assertTrue(!replayedAnything,
+                    "Relogin must never replay Stage 1 clues, camp coordinates, or already-shown stage prompts: "
+                        + relogChat);
+
+                // Continue through Stages 2 -> 3 -> 5 along the real built site!
+                interactAt(runtime, built, relog.player, PrologueFixtureRole.S2_WORKBENCH_BOARD);
+                interactAt(runtime, built, relog.player, PrologueFixtureRole.S2_BRAKE_EAST);
+                interactAt(runtime, built, relog.player, PrologueFixtureRole.S2_PULLEY_CRANK);
+                interactAt(runtime, built, relog.player, PrologueFixtureRole.S2_ECHO_VAULT);
+                runPendingTasksAndFlush(server);
+                helper.assertValueEqual(relog.progress().getQuestState(PrologueIds.QUEST_OPEN_VAULT),
+                    QuestState.COMPLETED, "Stage 2 completes on real site under Easy");
+            }
+        } finally {
+            PrologueRuntime.instance().encounters().clearAll();
+            PrologueRuntime.instance().hintTracker().clearAll();
+            sites.clear();
+            server.setDifficulty(difficultyBefore, true);
+            world.deserializeNBT(server.registryAccess(), worldBefore);
+            world.setDirty();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "story_empty", batch = "story-prologue-natural-mine", timeoutTicks = 600)
+    public static void naturalMineshaftValidationRejectsMissingOrLowAndAcceptsValidCavity(
+        GameTestHelper helper
+    ) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel overworld = server.overworld();
+        PrologueWorldSites sites = PrologueWorldSites.get(server);
+
+        try {
+            BlockPos anchorA = new BlockPos(360, 64, 120);
+
+            // Case A: Candidate in solid stone (no natural mineshaft cavity!) -> MUST reject & fallback!
+            BlockPos missingCandidate = anchorA.offset(34, -20, 4);
+            PrologueWorldSites fallbackSites = PrologueSiteBuilder
+                .ensureSitesBuiltWithNaturalMineCandidate(overworld, anchorA, missingCandidate);
+            helper.assertTrue(!fallbackSites.usedNaturalMineshaft(),
+                "Missing/empty natural mineshaft candidate must be rejected in favor of fallback");
+            PrologueSiteBuilder.IntegrityReport fallbackReport =
+                PrologueSiteBuilder.validateSiteIntegrity(overworld, fallbackSites);
+            helper.assertTrue(fallbackReport.valid(),
+                "Fallback after rejected natural candidate must pass integrity validation: "
+                    + String.join("; ", fallbackReport.failures()));
+
+            // Case B: Valid simulated natural mineshaft cavity at a clean anchor -> MUST accept & connect!
+            BlockPos anchorB = new BlockPos(360, 64, 260);
+            int campSurfaceY = Math.max(overworld.getMinBuildHeight() + PrologueSiteBuilder.MIN_BEDROCK_CLEARANCE
+                + PrologueSiteBuilder.DEFAULT_SHAFT_DEPTH,
+                overworld.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                    anchorB.getX() + 28, anchorB.getZ()));
+            int validY = Math.max(overworld.getMinBuildHeight() + 12, campSurfaceY - 16);
+            BlockPos simMine = new BlockPos(anchorB.getX() + 28 + 34, validY, anchorB.getZ() + 4);
+            // Carve a realistic simulated YUNG/vanilla mineshaft cavity (air + planks + fences + rails).
+            for (int dx = -4; dx <= 4; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    overworld.setBlock(simMine.offset(dx, 0, dz), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+                    for (int dy = 1; dy <= 3; dy++) {
+                        overworld.setBlock(simMine.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    }
+                }
+            }
+            overworld.setBlock(simMine.offset(0, 1, 0), Blocks.RAIL.defaultBlockState(), Block.UPDATE_ALL);
+            overworld.setBlock(simMine.offset(1, 1, 0), Blocks.RAIL.defaultBlockState(), Block.UPDATE_ALL);
+            overworld.setBlock(simMine.offset(2, 1, 1), Blocks.OAK_FENCE.defaultBlockState(), Block.UPDATE_ALL);
+            overworld.setBlock(simMine.offset(2, 2, 1), Blocks.OAK_FENCE.defaultBlockState(), Block.UPDATE_ALL);
+            overworld.setBlock(simMine.offset(2, 3, 0), Blocks.OAK_PLANKS.defaultBlockState(), Block.UPDATE_ALL);
+
+            PrologueWorldSites naturalSites = PrologueSiteBuilder
+                .ensureSitesBuiltWithNaturalMineCandidate(overworld, anchorB, simMine);
+            helper.assertTrue(naturalSites.usedNaturalMineshaft(),
+                "Validated natural mineshaft cavity within range must be accepted");
+            PrologueSiteBuilder.IntegrityReport naturalReport =
+                PrologueSiteBuilder.validateSiteIntegrity(overworld, naturalSites);
+            helper.assertTrue(naturalReport.valid(),
+                "Natural-integrated mineshaft site must pass full connectivity validation: "
+                    + String.join("; ", naturalReport.failures()));
+        } finally {
+            sites.clear();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "story_empty", batch = "story-structure-protection", timeoutTicks = 600)
+    public static void structureProtectionBlocksGriefingAndPrologueSelfHealsMissingFixtures(
+        GameTestHelper helper
+    ) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel overworld = server.overworld();
+        WorldStoryState world = WorldStoryState.get(server);
+        PrologueWorldSites prologueSites = PrologueWorldSites.get(server);
+        Chapter1WorldSites ch1Sites = Chapter1WorldSites.get(server);
+        CompoundTag worldBefore = world.serializeNBT(server.registryAccess());
+
+        try {
+            prologueSites.clear();
+            ch1Sites.clear();
+            StoryStructureProtection.instance().clearCooldowns();
+
+            BlockPos anchor = new BlockPos(600, 64, 120);
+            PrologueWorldSites built = PrologueSiteBuilder.ensureSitesBuilt(overworld, anchor, false);
+            BlockPos entryCrankPos = built.posOf(PrologueFixtureRole.S1_SHAFT_ENTRY).orElseThrow();
+            BlockPos benchBoardPos = built.posOf(PrologueFixtureRole.S2_WORKBENCH_BOARD).orElseThrow();
+            BlockPos outsidePos = anchor.offset(-40, 2, -40);
+            overworld.setBlock(outsidePos, Blocks.COBBLESTONE.defaultBlockState(), Block.UPDATE_ALL);
+
+            try (PlayerSession survival = new PlayerSession(helper, UUID.randomUUID(), "prot-surv");
+                 PlayerSession creative = new PlayerSession(helper, UUID.randomUUID(), "prot-crea")) {
+                survival.player.setGameMode(GameType.SURVIVAL);
+                creative.player.setGameMode(GameType.CREATIVE);
+                survival.drainChat();
+
+                // 1. Survival player cannot break protected Prologue crank; gets one throttled warning.
+                BlockEvent.BreakEvent survBreak = new BlockEvent.BreakEvent(
+                    overworld, entryCrankPos, overworld.getBlockState(entryCrankPos), survival.player);
+                NeoForge.EVENT_BUS.post(survBreak);
+                helper.assertTrue(survBreak.isCanceled(),
+                    "Survival break on protected Prologue fixture must be canceled");
+                helper.assertTrue(!overworld.getBlockState(entryCrankPos).isAir(),
+                    "Protected block must remain intact");
+                int warnCount1 = survival.drainChat().size();
+                helper.assertValueEqual(warnCount1, 1, "First blocked break emits 1 short warning");
+
+                // Immediate repeat break on same block must be throttled (no spam).
+                BlockEvent.BreakEvent survBreak2 = new BlockEvent.BreakEvent(
+                    overworld, entryCrankPos, overworld.getBlockState(entryCrankPos), survival.player);
+                NeoForge.EVENT_BUS.post(survBreak2);
+                helper.assertTrue(survBreak2.isCanceled(), "Repeat survival break still canceled");
+                helper.assertTrue(survival.drainChat().isEmpty(),
+                    "Blocked break warning must respect per-block cooldown");
+
+                // 2. Creative player CAN break protected blocks for debugging.
+                BlockEvent.BreakEvent creaBreak = new BlockEvent.BreakEvent(
+                    overworld, entryCrankPos, overworld.getBlockState(entryCrankPos), creative.player);
+                NeoForge.EVENT_BUS.post(creaBreak);
+                helper.assertTrue(!creaBreak.isCanceled(),
+                    "Creative mode must retain ability to break story blocks");
+
+                // 3. Survival player CAN break their own block outside the story site.
+                BlockEvent.BreakEvent outsideBreak = new BlockEvent.BreakEvent(
+                    overworld, outsidePos, overworld.getBlockState(outsidePos), survival.player);
+                NeoForge.EVENT_BUS.post(outsideBreak);
+                helper.assertTrue(!outsideBreak.isCanceled(),
+                    "Player-placed blocks outside story sites must remain breakable");
+
+                // 4. Explosions must strip protected blocks while leaving outside blocks affected.
+                Explosion dummyExplosion = new Explosion(
+                    overworld, null, entryCrankPos.getX(), entryCrankPos.getY(), entryCrankPos.getZ(),
+                    4.0F, false, Explosion.BlockInteraction.DESTROY);
+                dummyExplosion.getToBlow().add(entryCrankPos);
+                dummyExplosion.getToBlow().add(outsidePos);
+                ExplosionEvent.Detonate detonate = new ExplosionEvent.Detonate(overworld, dummyExplosion, List.of());
+                NeoForge.EVENT_BUS.post(detonate);
+                helper.assertTrue(!detonate.getAffectedBlocks().contains(entryCrankPos),
+                    "Explosion must never destroy protected story blocks");
+                helper.assertTrue(detonate.getAffectedBlocks().contains(outsidePos),
+                    "Explosion outside story site still behaves normally");
+
+                // 5. Pistons must be canceled when trying to push a protected block.
+                BlockPos pistonPos = entryCrankPos.west();
+                PistonEvent.Pre pistonPre = new PistonEvent.Pre(
+                    overworld, pistonPos, Direction.EAST, PistonEvent.PistonMoveType.EXTEND);
+                NeoForge.EVENT_BUS.post(pistonPre);
+                helper.assertTrue(pistonPre.isCanceled(),
+                    "Piston pushing a protected story fixture must be canceled");
+
+                // 6. Enderman mob griefing must be disabled near protected story sites & enabled outside.
+                EnderMan enderman = EntityType.ENDERMAN.create(overworld);
+                helper.assertTrue(enderman != null, "Enderman entity created");
+                enderman.setPos(entryCrankPos.getX() + 1.0D, entryCrankPos.getY(), entryCrankPos.getZ());
+                EntityMobGriefingEvent nearGrief = new EntityMobGriefingEvent(overworld, enderman);
+                NeoForge.EVENT_BUS.post(nearGrief);
+                helper.assertTrue(!nearGrief.canGrief(),
+                    "Enderman griefing near protected story site must be blocked");
+
+                enderman.setPos(outsidePos.getX(), outsidePos.getY(), outsidePos.getZ());
+                EntityMobGriefingEvent farGrief = new EntityMobGriefingEvent(overworld, enderman);
+                NeoForge.EVENT_BUS.post(farGrief);
+                helper.assertTrue(farGrief.canGrief(),
+                    "Enderman griefing far outside story sites remains allowed");
+
+                // 7. Chapter 1 station fixtures are also protected from survival breaking.
+                Chapter1WorldSites ch1Built = Chapter1Runtime.instance().ensureStationForPlayer(survival.player);
+                BlockPos ch1Console = ch1Built.posOf(Chapter1FixtureRole.S3_HOST_VERDICT).orElseThrow();
+                BlockEvent.BreakEvent ch1Break = new BlockEvent.BreakEvent(
+                    overworld, ch1Console, overworld.getBlockState(ch1Console), survival.player);
+                NeoForge.EVENT_BUS.post(ch1Break);
+                helper.assertTrue(ch1Break.isCanceled(),
+                    "Chapter 1 station fixtures must also be protected from survival breaking");
+
+                // 8. Self-healing: delete S2_WORKBENCH_BOARD -> advancing into Stage 2 rebuilds it automatically!
+                overworld.setBlock(benchBoardPos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                helper.assertTrue(overworld.getBlockState(benchBoardPos).isAir(),
+                    "Precondition: Stage 2 workbench board deleted");
+                survival.drainChat();
+                PrologueRuntime.instance().onQuestActivated(survival.player, PrologueIds.QUEST_OPEN_VAULT);
+                helper.assertTrue(!overworld.getBlockState(benchBoardPos).isAir(),
+                    "Self-healing must automatically rebuild missing Stage 2 fixture on stage advance");
+                boolean gotRepairNotice = survival.drainChat().stream()
+                    .anyMatch(c -> c.toString().contains("story.fireflymc.prologue.site.repaired"));
+                helper.assertTrue(gotRepairNotice, "Self-healing should send one short repair notice");
+            }
+        } finally {
+            PrologueRuntime.instance().encounters().clearAll();
+            StoryStructureProtection.instance().clearCooldowns();
+            prologueSites.clear();
+            ch1Sites.clear();
+            world.deserializeNBT(server.registryAccess(), worldBefore);
+            world.setDirty();
+        }
+        helper.succeed();
+    }
+
+    private static PrologueContraptionService.InteractionOutcome interactAt(
+        PrologueRuntime runtime,
+        PrologueWorldSites sites,
+        ServerPlayer player,
+        PrologueFixtureRole role
+    ) {
+        BlockPos pos = sites.posOf(role).orElseThrow();
+        player.setPos(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+        return runtime.interactFixture(player, role);
+    }
+
+    private static void assertSymbolicBoardAndSignText(
+        GameTestHelper helper,
+        ServerLevel overworld,
+        PrologueWorldSites sites
+    ) {
+        for (var entry : sites.allFixtures().entrySet()) {
+            BlockPos pos = entry.getValue();
+            BlockEntity be = overworld.getBlockEntity(pos);
+            if (be instanceof SignBlockEntity sign) {
+                for (int i = 0; i < 4; i++) {
+                    String line = sign.getFrontText().getMessage(i, false).getString();
+                    helper.assertTrue(!containsEnglishSentence(line),
+                        "Sign at " + entry.getKey() + " must not contain hardcoded English prose: " + line);
+                }
+            }
+            ItemStack book = ItemStack.EMPTY;
+            if (be instanceof net.minecraft.world.Container container && container.getContainerSize() > 0) {
+                book = container.getItem(0);
+            } else if (be instanceof LecternBlockEntity lectern) {
+                book = lectern.getBook();
+            }
+            if (!book.isEmpty() && book.is(Items.WRITTEN_BOOK)) {
+                WrittenBookContent content = book.get(DataComponents.WRITTEN_BOOK_CONTENT);
+                if (content != null) {
+                    helper.assertTrue(!containsEnglishSentence(content.title().raw()),
+                        "Notice board title at " + entry.getKey() + " must not be English prose: "
+                            + content.title().raw());
+                    for (var page : content.pages()) {
+                        String text = page.raw().getString();
+                        helper.assertTrue(!containsEnglishSentence(text),
+                            "Notice board page at " + entry.getKey() + " must not be English prose: " + text);
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean containsEnglishSentence(String text) {
+        // Detect any 4+ consecutive ASCII lowercase letters (e.g., "broken", "shaft", "Maintenance").
+        return text != null && text.matches("(?s).*[a-z]{4,}.*");
     }
 
     private static void exposeWroughtnautBack(LivingEntity boss, ServerPlayer attacker) {
@@ -448,6 +868,17 @@ public final class StoryPrologueGameTests {
 
         StoryProgress progress() {
             return player.getData(StoryAttachments.PROGRESS.get());
+        }
+
+        List<Component> drainChat() {
+            List<Component> result = new ArrayList<>();
+            Object packet;
+            while ((packet = channel.readOutbound()) != null) {
+                if (packet instanceof ClientboundSystemChatPacket chat) {
+                    result.add(chat.content());
+                }
+            }
+            return result;
         }
 
         @Override
