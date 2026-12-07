@@ -85,6 +85,7 @@ public final class PrologueIds {
     public static final String ENCOUNTER_GATE_GUARDIAN = "prologue.gate_guardian";
     public static final String ENCOUNTER_SLUICE_GATE = "prologue.sluice_gate";
     public static final String ENCOUNTER_CONTRAPTION_STATE = "prologue.contraption_state";
+    public static final String ENCOUNTER_HINT_STATE = "prologue.hint_state";
 
     // Modpack integration targets (resolved dynamically without compile-time mod dependencies)
     public static final ResourceLocation MOD_EXPLORIFY_CAMPSITE =

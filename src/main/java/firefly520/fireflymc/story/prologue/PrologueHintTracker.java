@@ -1,23 +1,28 @@
 package firefly520.fireflymc.story.prologue;
 
+import firefly520.fireflymc.story.progress.StoryEncounterCheckpoint;
+import firefly520.fireflymc.story.progress.StoryProgress;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Tiered, state-aware hint tracker for the five Prologue stages with anti-spam cooldowns:
+ * Tiered, state-aware hint tracker for the five Prologue stages with persistent anti-replay:
  * <ol>
  *   <li>Click-hold debounce ({@value #ATTEMPT_DEBOUNCE_TICKS} ticks) prevents holding right-click on
  *       a fixture from counting as multiple rapid failures.</li>
  *   <li>First failure in a given state emits one short plain hint and will not repeat while the
- *       player's state is unchanged or within {@value #HINT_COOLDOWN_TICKS} ticks.</li>
+ *       player's state is unchanged or within {@value #HINT_COOLDOWN_TICKS} ticks — persisted in
+ *       {@link StoryProgress} so relogging never replays shown hints.</li>
  *   <li>After {@value #TARGET_HINT_THRESHOLD} distinct failures (or {@value #STALL_TICKS_BEFORE_HINT}
- *       ticks without progress), emits one clearer next-step hint, at most once per unchanged state.</li>
+ *       ticks without progress), emits one clearer directional next-step hint, at most once per
+ *       unchanged state across sessions.</li>
  * </ol>
  */
 public final class PrologueHintTracker {
@@ -25,9 +30,12 @@ public final class PrologueHintTracker {
     public static final long STALL_TICKS_BEFORE_HINT = 20L * 180L;     // 3 minutes without progress
     public static final long HINT_COOLDOWN_TICKS = 20L * 20L;          // 20s per-player per-step cooldown
     public static final long ATTEMPT_DEBOUNCE_TICKS = 20L;             // 1s right-click-hold debounce
-    public static final long CLUE_REPEAT_COOLDOWN_TICKS = 20L * 15L;   // 15s cooldown for re-reading clues
 
     private static final long NEVER = Long.MIN_VALUE / 2;
+    private static final String KEY_PHENOMENON = "shown_phenomenon";
+    private static final String KEY_TARGET = "shown_target";
+    private static final String KEY_STALL = "shown_stall_state";
+    private static final String KEY_SITE_ANNOUNCED = "site_announced_pos";
 
     private static final class StepState {
         int failureCount;
@@ -40,7 +48,6 @@ public final class PrologueHintTracker {
 
     private static final class PlayerState {
         final Map<String, StepState> steps = new HashMap<>();
-        final Map<String, Long> lastClueTick = new HashMap<>();
         long lastProgressTick = NEVER;
         @Nullable String lastStallStateKey;
     }
@@ -48,21 +55,48 @@ public final class PrologueHintTracker {
     private final Map<UUID, PlayerState> players = new HashMap<>();
 
     public void recordSuccess(UUID playerId, String stepKey, long currentTick) {
+        recordSuccess(playerId, stepKey, currentTick, null);
+    }
+
+    public void recordSuccess(
+        UUID playerId,
+        String stepKey,
+        long currentTick,
+        @Nullable StoryProgress progress
+    ) {
         Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(stepKey, "stepKey");
         PlayerState player = players.computeIfAbsent(playerId, ignored -> new PlayerState());
         player.steps.remove(stepKey);
         player.lastProgressTick = currentTick;
         player.lastStallStateKey = null;
+        if (progress != null) {
+            CompoundTag meta = loadHintMeta(progress);
+            if (!meta.getString(KEY_STALL).isEmpty()) {
+                meta.putString(KEY_STALL, "");
+                saveHintMeta(progress, meta);
+            }
+        }
+    }
+
+    public int recordFailureAndHint(
+        UUID playerId,
+        String stepKey,
+        String stateKey,
+        long currentTick,
+        String phenomenonLangKey,
+        String targetHintLangKey,
+        Consumer<Component> messageSink
+    ) {
+        return recordFailureAndHint(
+            playerId, stepKey, stateKey, currentTick,
+            phenomenonLangKey, targetHintLangKey, null, messageSink
+        );
     }
 
     /**
      * Records a failed/premature attempt with click-hold debounce, per-step cooldown, and
-     * state-change deduplication.
-     *
-     * <p>Tier 1 emits a single short line on the first failure in the current state. Tier 2 emits
-     * one clearer next-step line once {@value #TARGET_HINT_THRESHOLD} distinct attempts occur, and
-     * suppresses repeats until the player's state changes.</p>
+     * persistent state-change deduplication.
      */
     public int recordFailureAndHint(
         UUID playerId,
@@ -71,6 +105,7 @@ public final class PrologueHintTracker {
         long currentTick,
         String phenomenonLangKey,
         String targetHintLangKey,
+        @Nullable StoryProgress progress,
         Consumer<Component> messageSink
     ) {
         Objects.requireNonNull(playerId, "playerId");
@@ -93,14 +128,27 @@ public final class PrologueHintTracker {
         step.lastAttemptTick = currentTick;
         step.failureCount++;
 
+        CompoundTag persisted = progress != null ? loadHintMeta(progress) : null;
+
         if (step.failureCount >= TARGET_HINT_THRESHOLD) {
-            boolean stateChanged = !Objects.equals(stateKey, step.lastTargetState);
+            String priorTarget = persisted != null
+                ? persisted.getCompound(KEY_TARGET).getString(stepKey)
+                : step.lastTargetState;
+            boolean stateChanged = !Objects.equals(stateKey, priorTarget)
+                && !Objects.equals(stateKey, step.lastTargetState);
             boolean cooledDown = step.lastTargetTick == NEVER
                 || currentTick - step.lastTargetTick >= HINT_COOLDOWN_TICKS;
             if (stateChanged && cooledDown) {
                 step.lastTargetState = stateKey;
                 step.lastTargetTick = currentTick;
                 player.lastStallStateKey = stateKey;
+                if (persisted != null) {
+                    CompoundTag targetMap = persisted.getCompound(KEY_TARGET);
+                    targetMap.putString(stepKey, stateKey);
+                    persisted.put(KEY_TARGET, targetMap);
+                    persisted.putString(KEY_STALL, stateKey);
+                    saveHintMeta(progress, persisted);
+                }
                 messageSink.accept(Component.translatable(
                     "story.fireflymc.prologue.site.hint_target",
                     Component.translatable(targetHintLangKey)
@@ -109,12 +157,22 @@ public final class PrologueHintTracker {
             return step.failureCount;
         }
 
-        boolean stateChanged = !Objects.equals(stateKey, step.lastPhenomenonState);
+        String priorPhenomenon = persisted != null
+            ? persisted.getCompound(KEY_PHENOMENON).getString(stepKey)
+            : step.lastPhenomenonState;
+        boolean stateChanged = !Objects.equals(stateKey, priorPhenomenon)
+            && !Objects.equals(stateKey, step.lastPhenomenonState);
         boolean cooledDown = step.lastPhenomenonTick == NEVER
             || currentTick - step.lastPhenomenonTick >= HINT_COOLDOWN_TICKS;
         if (stateChanged && cooledDown) {
             step.lastPhenomenonState = stateKey;
             step.lastPhenomenonTick = currentTick;
+            if (persisted != null) {
+                CompoundTag phenMap = persisted.getCompound(KEY_PHENOMENON);
+                phenMap.putString(stepKey, stateKey);
+                persisted.put(KEY_PHENOMENON, phenMap);
+                saveHintMeta(progress, persisted);
+            }
             messageSink.accept(Component.translatable(
                 "story.fireflymc.prologue.site.hint_phenomenon",
                 Component.translatable(phenomenonLangKey)
@@ -124,9 +182,8 @@ public final class PrologueHintTracker {
     }
 
     /**
-     * Returns true if a clue discovery or reminder message should be shown in chat.
-     * Newly discovered clues always show once; repeated clicks on an already-checked clue are
-     * suppressed for {@value #CLUE_REPEAT_COOLDOWN_TICKS} ticks.
+     * Clues are emitted strictly once per save when first discovered; repeat clicks or relogins
+     * never replay old clues into chat (review belongs in Field Notes and notice boards).
      */
     public boolean shouldEmitClueMessage(
         UUID playerId,
@@ -136,25 +193,23 @@ public final class PrologueHintTracker {
     ) {
         Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(clueKey, "clueKey");
-        PlayerState player = players.computeIfAbsent(playerId, ignored -> new PlayerState());
-        if (newlyDiscovered) {
-            player.lastClueTick.put(clueKey, currentTick);
-            return true;
-        }
-        Long lastTick = player.lastClueTick.get(clueKey);
-        if (lastTick != null && currentTick - lastTick < CLUE_REPEAT_COOLDOWN_TICKS) {
-            return false;
-        }
-        player.lastClueTick.put(clueKey, currentTick);
-        return true;
+        return newlyDiscovered;
+    }
+
+    public boolean shouldSendStallHint(UUID playerId, String stageStateKey, long currentTick) {
+        return shouldSendStallHint(playerId, stageStateKey, currentTick, null);
     }
 
     /**
-     * Returns true at most once per unchanged stage/state when a player has stalled for
-     * {@value #STALL_TICKS_BEFORE_HINT} ticks without progress. Never loops repeatedly while the
-     * player remains in the same state.
+     * Returns true at most once per unchanged stage/state (persisted across relogins when
+     * {@code progress} is provided) after {@value #STALL_TICKS_BEFORE_HINT} ticks without progress.
      */
-    public boolean shouldSendStallHint(UUID playerId, String stageStateKey, long currentTick) {
+    public boolean shouldSendStallHint(
+        UUID playerId,
+        String stageStateKey,
+        long currentTick,
+        @Nullable StoryProgress progress
+    ) {
         Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(stageStateKey, "stageStateKey");
         PlayerState player = players.computeIfAbsent(playerId, ignored -> new PlayerState());
@@ -168,7 +223,32 @@ public final class PrologueHintTracker {
         if (Objects.equals(stageStateKey, player.lastStallStateKey)) {
             return false;
         }
+        if (progress != null) {
+            CompoundTag meta = loadHintMeta(progress);
+            if (Objects.equals(stageStateKey, meta.getString(KEY_STALL))) {
+                player.lastStallStateKey = stageStateKey;
+                return false;
+            }
+            meta.putString(KEY_STALL, stageStateKey);
+            saveHintMeta(progress, meta);
+        }
         player.lastStallStateKey = stageStateKey;
+        return true;
+    }
+
+    /**
+     * Persistently tracks the site coordinates announced to a player so relogging never replays
+     * the Windbreak Camp coordinate banner, while still announcing once if a broken site was rebuilt.
+     */
+    public static boolean claimSiteAnnouncement(StoryProgress progress, String siteFingerprint) {
+        Objects.requireNonNull(progress, "progress");
+        Objects.requireNonNull(siteFingerprint, "siteFingerprint");
+        CompoundTag meta = loadHintMeta(progress);
+        if (siteFingerprint.equals(meta.getString(KEY_SITE_ANNOUNCED))) {
+            return false;
+        }
+        meta.putString(KEY_SITE_ANNOUNCED, siteFingerprint);
+        saveHintMeta(progress, meta);
         return true;
     }
 
@@ -187,5 +267,18 @@ public final class PrologueHintTracker {
 
     public void clearAll() {
         players.clear();
+    }
+
+    private static CompoundTag loadHintMeta(StoryProgress progress) {
+        return progress.encounter(PrologueIds.ENCOUNTER_HINT_STATE)
+            .map(StoryEncounterCheckpoint::metadata)
+            .orElseGet(CompoundTag::new);
+    }
+
+    private static void saveHintMeta(StoryProgress progress, CompoundTag meta) {
+        progress.putEncounter(
+            PrologueIds.ENCOUNTER_HINT_STATE,
+            new StoryEncounterCheckpoint("hints", 1.0D, 1.0D, meta)
+        );
     }
 }

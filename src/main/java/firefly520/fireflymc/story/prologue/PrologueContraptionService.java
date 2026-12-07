@@ -7,7 +7,6 @@ import firefly520.fireflymc.story.progress.StoryEncounterCheckpoint;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -18,7 +17,8 @@ import net.minecraft.resources.ResourceLocation;
  *
  * <p>All verified per-player contraption evidence is persisted inside {@link StoryProgress} via the
  * {@link PrologueIds#ENCOUNTER_CONTRAPTION_STATE} checkpoint so death, retreat, disconnects, and
- * difficulty switches never wipe legitimately verified clues or valve states.</p>
+ * difficulty switches never wipe legitimately verified clues or valve states — and already-emitted
+ * clue discoveries and success announcements never replay on repeat clicks or relogins.</p>
  */
 public final class PrologueContraptionService {
     private final PrologueHintTracker hintTracker;
@@ -55,6 +55,8 @@ public final class PrologueContraptionService {
 
         default void moveToSafeLedge(int stageNumber) {}
 
+        default void updateMineVisuals(boolean brakeEast, boolean brakeWest, boolean pulleyDone) {}
+
         default void updateSluiceVisuals(boolean backflowIsolated, boolean lowerLockOpen, boolean bypassRestored) {}
 
         default void updateRadioVisuals(boolean probed, boolean backupPower) {}
@@ -73,21 +75,27 @@ public final class PrologueContraptionService {
         }
         CompoundTag state = loadState(progress);
         boolean newlySealed = !state.getBoolean("s3_wool");
+        if (!newlySealed) {
+            return InteractionOutcome.IGNORED;
+        }
         state.putBoolean("s3_wool", true);
         saveState(progress, state);
-        if (newlySealed) {
-            hintTracker.recordSuccess(port.playerId(), "s3_wool", port.currentTick());
-            port.sendMessage(Component.translatable("story.fireflymc.prologue.s3.wool_ok")
-                .withStyle(ChatFormatting.GREEN));
-            port.emitStoryEvent(PrologueIds.EVT_S3_ISOLATE_WOOL);
-            return InteractionOutcome.HANDLED_PROGRESS;
-        }
-        return InteractionOutcome.IGNORED;
+        hintTracker.recordSuccess(port.playerId(), "s3_wool", port.currentTick(), progress);
+        port.sendMessage(Component.translatable("story.fireflymc.prologue.s3.wool_ok")
+            .withStyle(ChatFormatting.GREEN));
+        port.emitStoryEvent(PrologueIds.EVT_S3_ISOLATE_WOOL);
+        return InteractionOutcome.HANDLED_PROGRESS;
     }
 
     public InteractionOutcome interact(PrologueFixtureRole role, InteractionPort port) {
         Objects.requireNonNull(role, "role");
         Objects.requireNonNull(port, "port");
+
+        InteractionOutcome gate = checkStageGate(role, port);
+        if (gate != null) {
+            return gate;
+        }
+
         return switch (role) {
             // Stage 1
             case S1_CAMP_BOARD -> handleS1Map(port);
@@ -130,6 +138,49 @@ public final class PrologueContraptionService {
             case S5_RADIO_DUAL_DISPLAY -> handleS5DualIndicators(port);
             case S5_RADIO_BACKUP_POWER -> handleS5BackupPower(port);
             case S5_SURFACE_EXIT_LAMP -> handleS5SurfaceExit(port);
+        };
+    }
+
+    /**
+     * Enforces strict stage ordering:
+     * <ul>
+     *   <li>If the fixture's stage is already {@link QuestState#COMPLETED}, consume the click
+     *       silently without ever replaying historical clues or success announcements.</li>
+     *   <li>If the fixture's stage is still {@link QuestState#LOCKED}, block premature skipping
+     *       with a throttled hint pointing back to the active stage.</li>
+     * </ul>
+     */
+    private InteractionOutcome checkStageGate(PrologueFixtureRole role, InteractionPort port) {
+        ResourceLocation questId = stageQuestId(role.stageNumber());
+        QuestState state = port.progress().getQuestState(questId);
+        if (state == QuestState.COMPLETED) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
+        if (state == QuestState.LOCKED) {
+            String activeKey = activeStageStateKey(port.progress(), port.difficulty());
+            String targetHint = activeStageTargetHintKey(port.progress(), port.difficulty());
+            hintTracker.recordFailureAndHint(
+                port.playerId(),
+                "stage_locked:" + role.stageNumber(),
+                activeKey + ":locked:" + role.stageNumber(),
+                port.currentTick(),
+                "story.fireflymc.prologue.site.stage_locked",
+                targetHint != null ? targetHint : "story.fireflymc.prologue.site.stage_locked",
+                port.progress(),
+                port::sendMessage
+            );
+            return InteractionOutcome.HANDLED_FAILED_TRY;
+        }
+        return null;
+    }
+
+    private static ResourceLocation stageQuestId(int stageNumber) {
+        return switch (stageNumber) {
+            case 1 -> PrologueIds.QUEST_VERIFY_ROUTE;
+            case 2 -> PrologueIds.QUEST_OPEN_VAULT;
+            case 3 -> PrologueIds.QUEST_SEPARATE_PLAYBACK;
+            case 4 -> PrologueIds.QUEST_RECOVER_CORE;
+            default -> PrologueIds.QUEST_CALIBRATE_AND_RETURN;
         };
     }
 
@@ -188,6 +239,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS1Entry(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s1_entry")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         StoryDifficultyTier tier = port.difficulty().tier();
 
         boolean ready = state.getBoolean("s1_map") && state.getBoolean("s1_pier");
@@ -208,13 +262,14 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s1.err_missing",
                 stage1TargetHintKey(tier),
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         state.putBoolean("s1_entry", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s1_entry", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s1_entry", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s1.entry_confirmed")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S1_CONFIRM_ENTRY);
@@ -229,13 +284,21 @@ public final class PrologueContraptionService {
     }
 
     private InteractionOutcome handleS2BrakeEast(InteractionPort port) {
-        return markSimpleClue(port, "s2_brake_east", PrologueIds.EVT_S2_BRAKE_EAST,
+        InteractionOutcome outcome = markSimpleClue(port, "s2_brake_east", PrologueIds.EVT_S2_BRAKE_EAST,
             "story.fireflymc.prologue.s2.brake_east");
+        CompoundTag state = loadState(port.progress());
+        port.updateMineVisuals(state.getBoolean("s2_brake_east"),
+            state.getBoolean("s2_brake_west"), state.getBoolean("s2_pulley"));
+        return outcome;
     }
 
     private InteractionOutcome handleS2BrakeWest(InteractionPort port) {
-        return markSimpleClue(port, "s2_brake_west", PrologueIds.EVT_S2_BRAKE_WEST,
+        InteractionOutcome outcome = markSimpleClue(port, "s2_brake_west", PrologueIds.EVT_S2_BRAKE_WEST,
             "story.fireflymc.prologue.s2.brake_west");
+        CompoundTag state = loadState(port.progress());
+        port.updateMineVisuals(state.getBoolean("s2_brake_east"),
+            state.getBoolean("s2_brake_west"), state.getBoolean("s2_pulley"));
+        return outcome;
     }
 
     private InteractionOutcome handleS2BrokenSpur(InteractionPort port) {
@@ -246,6 +309,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS2Pulley(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s2_pulley")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         StoryDifficultyTier tier = port.difficulty().tier();
 
         boolean ready = state.getBoolean("s2_workbench");
@@ -266,14 +332,17 @@ public final class PrologueContraptionService {
                 stage2StateKey(state, tier),
                 port.currentTick(),
                 "story.fireflymc.prologue.s2.pulley_err",
-                "story.fireflymc.prologue.s2.pulley_target",
+                stage2TargetHintKey(tier),
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         state.putBoolean("s2_pulley", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s2_pulley", port.currentTick());
+        port.updateMineVisuals(state.getBoolean("s2_brake_east"),
+            state.getBoolean("s2_brake_west"), true);
+        hintTracker.recordSuccess(port.playerId(), "s2_pulley", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s2.pulley_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S2_RETURN_PULLEY);
@@ -283,6 +352,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS2Vault(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s2_vault_opened")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!state.getBoolean("s2_pulley")) {
             hintTracker.recordFailureAndHint(
                 port.playerId(),
@@ -291,6 +363,7 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s2.vault_err",
                 "story.fireflymc.prologue.s2.vault_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -298,7 +371,7 @@ public final class PrologueContraptionService {
         boolean legacyShardFact = PrologueMigration.hasLegacyShardFact(progress);
         state.putBoolean("s2_vault_opened", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s2_vault", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s2_vault", port.currentTick(), progress);
 
         if (legacyShardFact) {
             port.sendMessage(Component.translatable("story.fireflymc.prologue.s2.vault_opened_legacy")
@@ -325,6 +398,7 @@ public final class PrologueContraptionService {
             port.currentTick(),
             "story.fireflymc.prologue.s3.wool_missing",
             "story.fireflymc.prologue.s3.wool_target",
+            port.progress(),
             port::sendMessage
         );
         return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -343,6 +417,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS3ForwardSend(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s3_forward_ok")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         StoryDifficultyTier tier = port.difficulty().tier();
 
         // Always verify live physical wool placement in the bypass gap.
@@ -355,6 +432,7 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s3.wool_missing",
                 "story.fireflymc.prologue.s3.wool_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -379,6 +457,7 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s3.order_err",
                 "story.fireflymc.prologue.s3.order_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -387,7 +466,7 @@ public final class PrologueContraptionService {
         state.putBoolean("s3_forward_ok", true);
         saveState(progress, state);
         port.updateAcousticVisuals(true, state.getBoolean("s3_reverse"));
-        hintTracker.recordSuccess(port.playerId(), "s3_order", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s3_order", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s3.order_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S3_VERIFY_ORDER);
@@ -397,6 +476,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS3ReverseSend(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s3_reverse")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!port.isWoolGapSealed() || !state.getBoolean("s3_forward_ok")) {
             hintTracker.recordFailureAndHint(
                 port.playerId(),
@@ -405,6 +487,7 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s3.reverse_err",
                 "story.fireflymc.prologue.s3.reverse_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -412,7 +495,7 @@ public final class PrologueContraptionService {
         state.putBoolean("s3_reverse", true);
         saveState(progress, state);
         port.updateAcousticVisuals(true, true);
-        hintTracker.recordSuccess(port.playerId(), "s3_reverse", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s3_reverse", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s3.reverse_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S3_REVERSE_TEST);
@@ -439,15 +522,19 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS4StartBell(InteractionPort port) {
         StoryProgress progress = port.progress();
         if (!port.difficulty().isCombatAllowed()) {
-            port.sendMessage(Component.translatable(
-                "story.fireflymc.prologue.recover_core.hint.no_mob_spawning")
-                .withStyle(ChatFormatting.AQUA));
+            hintTracker.recordFailureAndHint(
+                port.playerId(),
+                "s4_no_mob",
+                stage4StateKey(loadState(progress), port.difficulty()),
+                port.currentTick(),
+                "story.fireflymc.prologue.recover_core.hint.no_mob_spawning",
+                "story.fireflymc.prologue.s4.sluice_target",
+                progress,
+                port::sendMessage
+            );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         if (isPersonalGuardianDefeated(progress)) {
-            port.sendMessage(Component.translatable(
-                "story.fireflymc.prologue.s4.encounter_already_defeated")
-                .withStyle(ChatFormatting.GREEN));
             return InteractionOutcome.HANDLED_PROGRESS;
         }
         if (!canStartCombatEncounter(progress, port.difficulty())) {
@@ -458,6 +545,7 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s4.encounter_need_prep",
                 "story.fireflymc.prologue.s4.combat_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -468,6 +556,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS4CoreSafety(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s4_safety_released")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!state.getBoolean("s4_guardian_defeated")) {
             hintTracker.recordFailureAndHint(
                 port.playerId(),
@@ -476,13 +567,14 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s4.safety_err",
                 "story.fireflymc.prologue.s4.combat_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         state.putBoolean("s4_safety_released", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s4_safety", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s4_safety", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s4.safety_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S4_CORE_SAFETY);
@@ -499,11 +591,14 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS4SluiceIsolate(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s4_sluice_isolated")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         state.putBoolean("s4_sluice_isolated", true);
         saveState(progress, state);
         port.updateSluiceVisuals(true, state.getBoolean("s4_sluice_pulley"),
             state.getBoolean("s4_sluice_bypass"));
-        hintTracker.recordSuccess(port.playerId(), "s4_sluice_isolate", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s4_sluice_isolate", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s4.sluice_isolate")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S4_SLUICE_ISOLATE);
@@ -513,6 +608,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS4SluicePulley(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s4_sluice_pulley")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!state.getBoolean("s4_sluice_isolated")) {
             // Reversed water order: close inner door, move to dry escape ledge, preserve verified states!
             port.updateSluiceVisuals(false, false, state.getBoolean("s4_sluice_bypass"));
@@ -524,6 +622,7 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s4.sluice_surge",
                 "story.fireflymc.prologue.s4.sluice_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -531,7 +630,7 @@ public final class PrologueContraptionService {
         state.putBoolean("s4_sluice_pulley", true);
         saveState(progress, state);
         port.updateSluiceVisuals(true, true, state.getBoolean("s4_sluice_bypass"));
-        hintTracker.recordSuccess(port.playerId(), "s4_sluice_pulley", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s4_sluice_pulley", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s4.sluice_pulley")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S4_SLUICE_PULLEY_LOCK);
@@ -541,6 +640,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS4SluiceGauge(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s4_sluice_low")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!state.getBoolean("s4_sluice_isolated") || !state.getBoolean("s4_sluice_pulley")) {
             hintTracker.recordFailureAndHint(
                 port.playerId(),
@@ -549,13 +651,14 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s4.sluice_surge",
                 "story.fireflymc.prologue.s4.sluice_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         state.putBoolean("s4_sluice_low", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s4_sluice_low", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s4_sluice_low", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s4.sluice_low_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S4_SLUICE_LOW_LEVEL);
@@ -565,6 +668,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS4ClaimCore(InteractionPort port, boolean combatPedestal) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s4_core_claimed")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         StoryDifficultyContext diff = port.difficulty();
 
         boolean unlocked;
@@ -588,13 +694,14 @@ public final class PrologueContraptionService {
                 combatPedestal
                     ? "story.fireflymc.prologue.s4.combat_target"
                     : "story.fireflymc.prologue.s4.sluice_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         state.putBoolean("s4_core_claimed", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s4_claim_core", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s4_claim_core", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s4.core_claimed")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S4_CLAIM_CORE);
@@ -604,6 +711,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS4SluiceBypass(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s4_sluice_bypass")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!state.getBoolean("s4_core_claimed")) {
             hintTracker.recordFailureAndHint(
                 port.playerId(),
@@ -612,6 +722,7 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s4.core_err",
                 "story.fireflymc.prologue.s4.sluice_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -619,7 +730,7 @@ public final class PrologueContraptionService {
         state.putBoolean("s4_sluice_bypass", true);
         saveState(progress, state);
         port.updateSluiceVisuals(true, true, true);
-        hintTracker.recordSuccess(port.playerId(), "s4_sluice_bypass", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s4_sluice_bypass", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s4.sluice_bypass_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S4_SLUICE_RESTORE_BYPASS);
@@ -629,6 +740,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS4SluiceNoBackflow(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s4_sluice_nobackflow")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!state.getBoolean("s4_sluice_bypass")) {
             hintTracker.recordFailureAndHint(
                 port.playerId(),
@@ -637,13 +751,14 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s4.sluice_surge",
                 "story.fireflymc.prologue.s4.sluice_target",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         state.putBoolean("s4_sluice_nobackflow", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s4_sluice_nobackflow", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s4_sluice_nobackflow", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s4.sluice_nobackflow_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S4_SLUICE_NO_BACKFLOW);
@@ -655,6 +770,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS5InstallCore(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s5_installed")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         boolean hasCore = progress.getFlag(PrologueIds.FLAG_CORE_RECOVERED)
             || state.getBoolean("s4_core_claimed");
         if (!hasCore) {
@@ -665,13 +783,14 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s5.install_err",
                 "story.fireflymc.prologue.s5.target_hint",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         state.putBoolean("s5_installed", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s5_install", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s5_install", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s5.install_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S5_INSTALL_CORE);
@@ -681,6 +800,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS5Probe(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s5_probed")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!state.getBoolean("s5_installed")) {
             hintTracker.recordFailureAndHint(
                 port.playerId(),
@@ -689,6 +811,7 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s5.err_order",
                 "story.fireflymc.prologue.s5.target_hint",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -696,7 +819,7 @@ public final class PrologueContraptionService {
         state.putBoolean("s5_probed", true);
         saveState(progress, state);
         port.updateRadioVisuals(true, state.getBoolean("s5_backup"));
-        hintTracker.recordSuccess(port.playerId(), "s5_probe", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s5_probe", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s5.probe_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S5_PROBE_READBACK);
@@ -706,6 +829,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS5DualIndicators(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s5_dual")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!state.getBoolean("s5_probed")) {
             hintTracker.recordFailureAndHint(
                 port.playerId(),
@@ -714,13 +840,14 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s5.err_order",
                 "story.fireflymc.prologue.s5.target_hint",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         state.putBoolean("s5_dual", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s5_dual", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s5_dual", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s5.dual_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S5_DUAL_INDICATORS);
@@ -730,6 +857,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS5BackupPower(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s5_backup")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         if (!state.getBoolean("s5_dual")) {
             hintTracker.recordFailureAndHint(
                 port.playerId(),
@@ -738,6 +868,7 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s5.err_order",
                 "story.fireflymc.prologue.s5.target_hint",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -745,7 +876,7 @@ public final class PrologueContraptionService {
         state.putBoolean("s5_backup", true);
         saveState(progress, state);
         port.updateRadioVisuals(true, true);
-        hintTracker.recordSuccess(port.playerId(), "s5_backup", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s5_backup", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s5.backup_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S5_BACKUP_POWER);
@@ -755,6 +886,9 @@ public final class PrologueContraptionService {
     private InteractionOutcome handleS5SurfaceExit(InteractionPort port) {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
+        if (state.getBoolean("s5_exited")) {
+            return InteractionOutcome.HANDLED_PROGRESS;
+        }
         StoryDifficultyTier tier = port.difficulty().tier();
 
         boolean ready = state.getBoolean("s5_installed") && state.getBoolean("s5_probed");
@@ -772,13 +906,14 @@ public final class PrologueContraptionService {
                 port.currentTick(),
                 "story.fireflymc.prologue.s5.err_order",
                 "story.fireflymc.prologue.s5.target_hint",
+                progress,
                 port::sendMessage
             );
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         state.putBoolean("s5_exited", true);
         saveState(progress, state);
-        hintTracker.recordSuccess(port.playerId(), "s5_exit", port.currentTick());
+        hintTracker.recordSuccess(port.playerId(), "s5_exit", port.currentTick(), progress);
         port.sendMessage(Component.translatable("story.fireflymc.prologue.s5.exit_ok")
             .withStyle(ChatFormatting.GREEN));
         port.emitStoryEvent(PrologueIds.EVT_S5_SURFACE_EXIT);
@@ -794,6 +929,36 @@ public final class PrologueContraptionService {
             case NORMAL -> "story.fireflymc.prologue.s1.target_missing.normal";
             case HARD, HARDCORE -> "story.fireflymc.prologue.s1.target_missing.hard";
         };
+    }
+
+    static String stage2TargetHintKey(StoryDifficultyTier tier) {
+        return switch (tier) {
+            case PEACEFUL -> "story.fireflymc.prologue.s2.pulley_target.peaceful";
+            case EASY -> "story.fireflymc.prologue.s2.pulley_target.easy";
+            case NORMAL -> "story.fireflymc.prologue.s2.pulley_target.normal";
+            case HARD, HARDCORE -> "story.fireflymc.prologue.s2.pulley_target.hard";
+        };
+    }
+
+    static String activeStageTargetHintKey(StoryProgress progress, StoryDifficultyContext difficulty) {
+        if (progress.getQuestState(PrologueIds.QUEST_VERIFY_ROUTE) == QuestState.ACTIVE) {
+            return stage1TargetHintKey(difficulty.tier());
+        }
+        if (progress.getQuestState(PrologueIds.QUEST_OPEN_VAULT) == QuestState.ACTIVE) {
+            return stage2TargetHintKey(difficulty.tier());
+        }
+        if (progress.getQuestState(PrologueIds.QUEST_SEPARATE_PLAYBACK) == QuestState.ACTIVE) {
+            return "story.fireflymc.prologue.s3.order_target";
+        }
+        if (progress.getQuestState(PrologueIds.QUEST_RECOVER_CORE) == QuestState.ACTIVE) {
+            return difficulty.isCombatAllowed()
+                ? "story.fireflymc.prologue.s4.combat_target"
+                : "story.fireflymc.prologue.s4.sluice_target";
+        }
+        if (progress.getQuestState(PrologueIds.QUEST_CALIBRATE_AND_RETURN) == QuestState.ACTIVE) {
+            return "story.fireflymc.prologue.s5.target_hint";
+        }
+        return null;
     }
 
     static String activeStageStateKey(StoryProgress progress, StoryDifficultyContext difficulty) {
@@ -862,12 +1027,13 @@ public final class PrologueContraptionService {
         StoryProgress progress = port.progress();
         CompoundTag state = loadState(progress);
         boolean newlyDiscovered = !state.getBoolean(key);
-        if (newlyDiscovered) {
-            state.putBoolean(key, true);
-            saveState(progress, state);
-            hintTracker.recordSuccess(port.playerId(), key, port.currentTick());
+        if (!newlyDiscovered) {
+            return InteractionOutcome.HANDLED_PROGRESS;
         }
-        if (hintTracker.shouldEmitClueMessage(port.playerId(), key, newlyDiscovered, port.currentTick())) {
+        state.putBoolean(key, true);
+        saveState(progress, state);
+        hintTracker.recordSuccess(port.playerId(), key, port.currentTick(), progress);
+        if (hintTracker.shouldEmitClueMessage(port.playerId(), key, true, port.currentTick())) {
             port.sendMessage(Component.translatable(messageKey).withStyle(ChatFormatting.AQUA));
         }
         port.emitStoryEvent(eventId);

@@ -48,6 +48,7 @@ public final class Chapter1Runtime {
     private static final AtomicBoolean REGISTERED = new AtomicBoolean();
     private static final Chapter1Runtime INSTANCE = new Chapter1Runtime();
     private static final double ARRIVAL_PROXIMITY_SQR = 5.5D * 5.5D;
+    private static final double MAX_INTERACT_DIST_SQR = 6.5D * 6.5D;
 
     private final FireflyNpcService fireflyNpc = new FireflyNpcService();
     private final Chapter1DialogueService dialogue = new Chapter1DialogueService();
@@ -111,15 +112,22 @@ public final class Chapter1Runtime {
             : overworld.getSharedSpawnPos();
         Chapter1WorldSites sites = Chapter1SiteBuilder.ensureStationBound(overworld, anchor);
         fireflyNpc.ensureFireflyPresent(overworld, sites);
-        if (announcedStationPlayers.add(player.getUUID())) {
-            sites.stationOrigin().ifPresent(origin -> player.sendSystemMessage(Component.translatable(
-                sites.usedNaturalWatchtower()
-                    ? "story.fireflymc.chapter1.site.bound_natural"
-                    : "story.fireflymc.chapter1.site.bound_fallback",
-                sites.stationCode(),
-                sites.dimension().toString(),
-                origin.getX(), origin.getY(), origin.getZ()
-            ).withStyle(ChatFormatting.AQUA)));
+        StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+        if (progress.getQuestState(Chapter1Ids.QUEST_FIND_STATION) == QuestState.ACTIVE
+            && announcedStationPlayers.add(player.getUUID())) {
+            sites.stationOrigin().ifPresent(origin -> {
+                String fp = sites.stationCode() + ":" + origin.getX() + "," + origin.getY() + "," + origin.getZ();
+                if (Chapter1RelayService.claimStationAnnouncement(progress, fp)) {
+                    player.sendSystemMessage(Component.translatable(
+                        sites.usedNaturalWatchtower()
+                            ? "story.fireflymc.chapter1.site.bound_natural"
+                            : "story.fireflymc.chapter1.site.bound_fallback",
+                        sites.stationCode(),
+                        sites.dimension().toString(),
+                        origin.getX(), origin.getY(), origin.getZ()
+                    ).withStyle(ChatFormatting.AQUA));
+                }
+            });
         }
         return sites;
     }
@@ -242,6 +250,9 @@ public final class Chapter1Runtime {
         }
         Optional<Chapter1FixtureRole> role = sites.roleAt(event.getPos());
         if (role.isEmpty()) {
+            return;
+        }
+        if (player.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(event.getPos())) > MAX_INTERACT_DIST_SQR) {
             return;
         }
         Chapter1RelayService.InteractionOutcome outcome = interactFixture(player, role.get());

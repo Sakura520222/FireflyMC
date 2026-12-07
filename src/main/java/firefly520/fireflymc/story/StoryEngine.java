@@ -156,6 +156,7 @@ public final class StoryEngine {
         StorySyncService.attachSnapshotSource(instance()::snapshot);
         PrologueRuntime.register();
         Chapter1Runtime.register();
+        StoryStructureProtection.register();
     }
 
     public static void onConfigReload(boolean enabled) {
@@ -1287,25 +1288,50 @@ public final class StoryEngine {
         }
     }
 
+    private static final String CHECKPOINT_QUEST_PROMPTS = "story_quest_prompts";
+
     private <P> void notifyNewlyActivatedQuests(
         TransactionContext<P> context,
         Set<ResourceLocation> activeBefore
     ) {
-        for (ResourceLocation activeId : context.progress().activeQuests()) {
+        StoryProgress progress = context.progress();
+        net.minecraft.nbt.CompoundTag shownPrompts = progress.encounter(CHECKPOINT_QUEST_PROMPTS)
+            .map(firefly520.fireflymc.story.progress.StoryEncounterCheckpoint::metadata)
+            .orElseGet(net.minecraft.nbt.CompoundTag::new);
+        boolean promptsMutated = false;
+
+        for (ResourceLocation activeId : progress.activeQuests()) {
             if (activeBefore.contains(activeId)) {
+                continue;
+            }
+            if (context.player() instanceof ServerPlayer serverPlayer) {
+                PrologueRuntime.instance().onQuestActivated(serverPlayer, activeId);
+            }
+            String promptKey = activeId.toString();
+            if (shownPrompts.getBoolean(promptKey)) {
                 continue;
             }
             QuestDefinition quest = context.snapshot().quests().get(activeId);
             if (quest != null && quest.hasDifficultyVariants()) {
+                shownPrompts.putBoolean(promptKey, true);
+                promptsMutated = true;
                 StoryDifficultyMessenger.sendQuestActivatedPrompt(
                     quest,
-                    context.progress(),
+                    progress,
                     context.world(),
                     context.currentState(),
                     context.difficultyContext(),
                     message -> context.effects().sendMessage(context.player(), message)
                 );
             }
+        }
+        if (promptsMutated) {
+            progress.putEncounter(
+                CHECKPOINT_QUEST_PROMPTS,
+                new firefly520.fireflymc.story.progress.StoryEncounterCheckpoint(
+                    "prompts", 1.0D, 1.0D, shownPrompts)
+            );
+            context.markPlayerDirty().accept(context.player());
         }
     }
 

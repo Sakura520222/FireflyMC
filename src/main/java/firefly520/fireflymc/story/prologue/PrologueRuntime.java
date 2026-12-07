@@ -7,10 +7,8 @@ import firefly520.fireflymc.story.definition.StoryDifficultyContext;
 import firefly520.fireflymc.story.progress.QuestState;
 import firefly520.fireflymc.story.progress.StoryAttachments;
 import firefly520.fireflymc.story.progress.StoryProgress;
-import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.ChatFormatting;
@@ -26,6 +24,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -40,11 +39,14 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 /**
  * Server-side NeoForge event bridge for the five-stage Prologue ("A Light Still Burning").
  *
- * <p>Registered once from {@code StoryEngine.register(IEventBus)} and strictly respects
- * {@link StorySessionGate} so unauthenticated dedicated-server players never mutate sites or
- * advance contraptions.</p>
+ * <p>Registered once from {@code StoryEngine.register(IEventBus)} and strictly enforces
+ * {@link StorySessionGate}, server-side fixture proximity, and persistent anti-replay across
+ * relogins.</p>
  */
 public final class PrologueRuntime {
+    public static final double MAX_INTERACT_DISTANCE = 6.5D;
+    private static final double MAX_INTERACT_DIST_SQR = MAX_INTERACT_DISTANCE * MAX_INTERACT_DISTANCE;
+
     private static final AtomicBoolean REGISTERED = new AtomicBoolean();
     private static final PrologueRuntime INSTANCE = new PrologueRuntime();
 
@@ -53,7 +55,6 @@ public final class PrologueRuntime {
         new PrologueContraptionService(hintTracker);
     private final PrologueEncounterService encounters =
         new PrologueEncounterService(contraptions);
-    private final Set<UUID> announcedSitePlayers = new HashSet<>();
 
     private PrologueRuntime() {}
 
@@ -89,7 +90,7 @@ public final class PrologueRuntime {
         return hintTracker;
     }
 
-    /** Ensures the Overworld Prologue sites are bound/built around {@code player}'s spawn anchor. */
+    /** Ensures the Overworld Prologue sites are bound, validated, and announced once per save. */
     public PrologueWorldSites ensureSitesForPlayer(ServerPlayer player) {
         Objects.requireNonNull(player, "player");
         ServerLevel overworld = player.server.overworld();
@@ -97,18 +98,15 @@ public final class PrologueRuntime {
             ? player.blockPosition()
             : overworld.getSharedSpawnPos();
         PrologueWorldSites sites = PrologueSiteBuilder.ensureSitesBuilt(overworld, anchor);
-        if (announcedSitePlayers.add(player.getUUID())) {
-            sites.campOrigin().ifPresent(camp -> player.sendSystemMessage(Component.translatable(
-                sites.usedNaturalCamp()
-                    ? "story.fireflymc.prologue.site.bound_natural"
-                    : "story.fireflymc.prologue.site.bound_fallback",
-                camp.getX(), camp.getY(), camp.getZ()
-            ).withStyle(ChatFormatting.AQUA)));
-        }
+        announceCampOnce(player, sites);
         return sites;
     }
 
-    /** Public server-thread entry for interacting with a bound Prologue fixture role. */
+    /**
+     * Public server-thread entry for interacting with a bound Prologue fixture role.
+     * Strictly enforces Overworld dimension and server-side physical proximity ({@value #MAX_INTERACT_DISTANCE}
+     * blocks) to the fixture's real world block coordinate.
+     */
     public PrologueContraptionService.InteractionOutcome interactFixture(
         ServerPlayer player,
         PrologueFixtureRole role
@@ -118,9 +116,16 @@ public final class PrologueRuntime {
         if (!StorySessionGate.isOpen(player)) {
             return PrologueContraptionService.InteractionOutcome.IGNORED;
         }
+        if (!player.serverLevel().dimension().equals(Level.OVERWORLD)) {
+            return PrologueContraptionService.InteractionOutcome.IGNORED;
+        }
         PrologueWorldSites sites = PrologueWorldSites.get(player.server);
         if (!sites.isInitialized()) {
             sites = ensureSitesForPlayer(player);
+        }
+        Optional<BlockPos> fixturePos = sites.posOf(role);
+        if (fixturePos.isEmpty() || !isWithinInteractRange(player, fixturePos.get())) {
+            return PrologueContraptionService.InteractionOutcome.IGNORED;
         }
         PrologueContraptionService.InteractionOutcome outcome =
             contraptions.interact(role, createPort(player, sites));
@@ -128,6 +133,28 @@ public final class PrologueRuntime {
             encounters.startOrResumeEncounter(player, sites);
         }
         return outcome;
+    }
+
+    public static boolean isWithinInteractRange(ServerPlayer player, BlockPos targetPos) {
+        return player.distanceToSqr(Vec3.atCenterOf(targetPos)) <= MAX_INTERACT_DIST_SQR;
+    }
+
+    private void announceCampOnce(ServerPlayer player, PrologueWorldSites sites) {
+        StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+        if (progress.getQuestState(PrologueIds.QUEST_VERIFY_ROUTE) != QuestState.ACTIVE) {
+            return;
+        }
+        sites.campOrigin().ifPresent(camp -> {
+            String fingerprint = camp.getX() + "," + camp.getY() + "," + camp.getZ();
+            if (PrologueHintTracker.claimSiteAnnouncement(progress, fingerprint)) {
+                player.sendSystemMessage(Component.translatable(
+                    sites.usedNaturalCamp()
+                        ? "story.fireflymc.prologue.site.bound_natural"
+                        : "story.fireflymc.prologue.site.bound_fallback",
+                    camp.getX(), camp.getY(), camp.getZ()
+                ).withStyle(ChatFormatting.AQUA));
+            }
+        });
     }
 
     private void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
@@ -209,8 +236,39 @@ public final class PrologueRuntime {
         if (event.getEntity() instanceof ServerPlayer player) {
             encounters.onPlayerLoggedOut(player);
             hintTracker.cleanupPlayer(player.getUUID());
-            announcedSitePlayers.remove(player.getUUID());
         }
+    }
+
+    /**
+     * Called when a player advances into a Prologue stage: checks that all fixtures for that stage
+     * are intact and silently self-heals any missing fixture with a short player notice.
+     */
+    public void onQuestActivated(ServerPlayer player, ResourceLocation questId) {
+        if (player == null || questId == null || !StorySessionGate.isOpen(player)) {
+            return;
+        }
+        int stage = stageNumberForQuest(questId);
+        if (stage <= 0) {
+            return;
+        }
+        PrologueWorldSites sites = PrologueWorldSites.get(player.server);
+        if (!sites.isInitialized()) {
+            return;
+        }
+        int repaired = PrologueSiteBuilder.repairMissingFixtures(player.server.overworld(), sites, stage);
+        if (repaired > 0) {
+            player.sendSystemMessage(Component.translatable("story.fireflymc.prologue.site.repaired")
+                .withStyle(ChatFormatting.AQUA));
+        }
+    }
+
+    private static int stageNumberForQuest(ResourceLocation questId) {
+        if (PrologueIds.QUEST_VERIFY_ROUTE.equals(questId)) return 1;
+        if (PrologueIds.QUEST_OPEN_VAULT.equals(questId)) return 2;
+        if (PrologueIds.QUEST_SEPARATE_PLAYBACK.equals(questId)) return 3;
+        if (PrologueIds.QUEST_RECOVER_CORE.equals(questId)) return 4;
+        if (PrologueIds.QUEST_CALIBRATE_AND_RETURN.equals(questId)) return 5;
+        return 0;
     }
 
     private void onServerTick(ServerTickEvent.Post event) {
@@ -220,17 +278,33 @@ public final class PrologueRuntime {
         if (tick % 20L != 0L) {
             return;
         }
+        PrologueWorldSites sites = PrologueWorldSites.get(server);
+        if (sites.isInitialized() && tick % 200L == 0L) {
+            PrologueSiteBuilder.repairMissingFixtures(server.overworld(), sites);
+        }
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!StorySessionGate.isOpen(player)) {
                 continue;
             }
             StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
-            if (progress.getQuestState(PrologueIds.QUEST_VERIFY_ROUTE) == QuestState.ACTIVE
-                && !announcedSitePlayers.contains(player.getUUID())) {
-                ensureSitesForPlayer(player);
+            if (isAnyPrologueStageActive(progress)) {
+                if (!sites.isInitialized()) {
+                    sites = ensureSitesForPlayer(player);
+                } else if (progress.getQuestState(PrologueIds.QUEST_VERIFY_ROUTE) == QuestState.ACTIVE) {
+                    // Validates legacy/broken sites on first tick and announces valid coords once per save.
+                    sites = ensureSitesForPlayer(player);
+                }
             }
             maybeSendStallHint(player, progress, tick);
         }
+    }
+
+    private static boolean isAnyPrologueStageActive(StoryProgress progress) {
+        return progress.getQuestState(PrologueIds.QUEST_VERIFY_ROUTE) == QuestState.ACTIVE
+            || progress.getQuestState(PrologueIds.QUEST_OPEN_VAULT) == QuestState.ACTIVE
+            || progress.getQuestState(PrologueIds.QUEST_SEPARATE_PLAYBACK) == QuestState.ACTIVE
+            || progress.getQuestState(PrologueIds.QUEST_RECOVER_CORE) == QuestState.ACTIVE
+            || progress.getQuestState(PrologueIds.QUEST_CALIBRATE_AND_RETURN) == QuestState.ACTIVE;
     }
 
     private void maybeSendStallHint(ServerPlayer player, StoryProgress progress, long tick) {
@@ -240,7 +314,7 @@ public final class PrologueRuntime {
             return;
         }
         String stageStateKey = PrologueContraptionService.activeStageStateKey(progress, difficulty);
-        if (hintTracker.shouldSendStallHint(player.getUUID(), stageStateKey, tick)) {
+        if (hintTracker.shouldSendStallHint(player.getUUID(), stageStateKey, tick, progress)) {
             player.sendSystemMessage(Component.translatable(
                 "story.fireflymc.prologue.site.hint_target",
                 Component.translatable(hintKey)
@@ -249,30 +323,12 @@ public final class PrologueRuntime {
     }
 
     static String activeStageTargetHintKey(StoryProgress progress, StoryDifficultyContext difficulty) {
-        if (progress.getQuestState(PrologueIds.QUEST_VERIFY_ROUTE) == QuestState.ACTIVE) {
-            return PrologueContraptionService.stage1TargetHintKey(difficulty.tier());
-        }
-        if (progress.getQuestState(PrologueIds.QUEST_OPEN_VAULT) == QuestState.ACTIVE) {
-            return "story.fireflymc.prologue.s2.pulley_target";
-        }
-        if (progress.getQuestState(PrologueIds.QUEST_SEPARATE_PLAYBACK) == QuestState.ACTIVE) {
-            return "story.fireflymc.prologue.s3.order_target";
-        }
-        if (progress.getQuestState(PrologueIds.QUEST_RECOVER_CORE) == QuestState.ACTIVE) {
-            return difficulty.isCombatAllowed()
-                ? "story.fireflymc.prologue.s4.combat_target"
-                : "story.fireflymc.prologue.s4.sluice_target";
-        }
-        if (progress.getQuestState(PrologueIds.QUEST_CALIBRATE_AND_RETURN) == QuestState.ACTIVE) {
-            return "story.fireflymc.prologue.s5.target_hint";
-        }
-        return null;
+        return PrologueContraptionService.activeStageTargetHintKey(progress, difficulty);
     }
 
     private void onServerStopping(ServerStoppingEvent event) {
         encounters.clearAll();
         hintTracker.clearAll();
-        announcedSitePlayers.clear();
     }
 
     private PrologueContraptionService.InteractionPort createPort(
@@ -330,11 +386,21 @@ public final class PrologueRuntime {
                     });
                 } else if (stageNumber == 4) {
                     sites.stage4Origin().ifPresent(origin -> {
-                        BlockPos dryLedge = origin.offset(2, 5, 2);
+                        BlockPos dryLedge = origin.offset(3, 5, 2);
                         player.teleportTo(overworld, dryLedge.getX() + 0.5D, dryLedge.getY(),
                             dryLedge.getZ() + 0.5D, player.getYRot(), player.getXRot());
                     });
                 }
+            }
+
+            @Override
+            public void updateMineVisuals(boolean brakeEast, boolean brakeWest, boolean pulleyDone) {
+                sites.posOf(PrologueFixtureRole.S2_BRAKE_EAST)
+                    .ifPresent(pos -> PrologueBlocks.setIndicatorState(overworld, pos, brakeEast, brakeEast ? 15 : 0));
+                sites.posOf(PrologueFixtureRole.S2_BRAKE_WEST)
+                    .ifPresent(pos -> PrologueBlocks.setIndicatorState(overworld, pos, brakeWest, brakeWest ? 15 : 0));
+                sites.posOf(PrologueFixtureRole.S2_PULLEY_CRANK)
+                    .ifPresent(pos -> PrologueBlocks.setIndicatorState(overworld, pos, pulleyDone, pulleyDone ? 12 : 0));
             }
 
             @Override
