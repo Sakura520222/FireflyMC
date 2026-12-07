@@ -20,7 +20,9 @@ import static firefly520.fireflymc.story.condition.ConditionTypes.PickupConditio
 import firefly520.fireflymc.story.action.StoryAction;
 import firefly520.fireflymc.story.condition.StoryCondition;
 import firefly520.fireflymc.story.definition.ChapterDefinition;
+import firefly520.fireflymc.story.definition.DifficultyRequirements;
 import firefly520.fireflymc.story.definition.QuestDefinition;
+import firefly520.fireflymc.story.definition.RequirementDefinition;
 import firefly520.fireflymc.story.definition.StoryCodecs.StoryDefinitionException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -56,7 +58,7 @@ public final class StoryValidator {
             }
             if (quest.initial()) {
                 hasInitialQuest = true;
-                if (!quest.requirements().isEmpty()) {
+                if (quest.hasAnyRequirements()) {
                     errors.add(questFile(quest) + ": initial quest requirements must be empty");
                 }
             }
@@ -190,6 +192,17 @@ public final class StoryValidator {
                 addConditionDeclarations(
                     result, quest.id(), "requirements[" + i + "]", requirement.condition());
             }
+            for (DifficultyRequirements.ResolvedBranch branch :
+                quest.difficultyRequirements().declaredBranches()) {
+                List<RequirementDefinition> list = branch.requirements();
+                for (int i = 0; i < list.size(); i++) {
+                    addConditionDeclarations(
+                        result,
+                        quest.id(),
+                        branch.branchPath() + "[" + i + "]",
+                        list.get(i).condition());
+                }
+            }
             for (int i = 0; i < quest.onComplete().size(); i++) {
                 addActionDeclarations(
                     result, quest.id(), "on_complete[" + i + "]", quest.onComplete().get(i));
@@ -275,6 +288,19 @@ public final class StoryValidator {
                 recordStateUse(
                     quest, "requirements[" + i + "].flag", flag.flag(),
                     PreparedStoryData.IndexDeclaration.Kind.FLAG, flag.scope(), stateKinds, errors);
+            }
+        }
+        for (DifficultyRequirements.ResolvedBranch branch :
+            quest.difficultyRequirements().declaredBranches()) {
+            List<RequirementDefinition> list = branch.requirements();
+            for (int i = 0; i < list.size(); i++) {
+                var condition = list.get(i).condition();
+                if (condition instanceof FlagCondition flag) {
+                    recordStateUse(
+                        quest, branch.branchPath() + "[" + i + "].flag", flag.flag(),
+                        PreparedStoryData.IndexDeclaration.Kind.FLAG, flag.scope(),
+                        stateKinds, errors);
+                }
             }
         }
         for (int i = 0; i < quest.onComplete().size(); i++) {

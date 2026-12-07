@@ -7,16 +7,19 @@ import firefly520.fireflymc.story.action.ActionTypes;
 import static firefly520.fireflymc.story.action.ActionTypes.SetFlagAction;
 import static firefly520.fireflymc.story.action.ActionTypes.SetVarAction;
 import firefly520.fireflymc.story.action.StoryAction;
+import firefly520.fireflymc.story.condition.ConditionPersistence;
 import firefly520.fireflymc.story.condition.ConditionTypes;
 import static firefly520.fireflymc.story.condition.ConditionTypes.FlagCondition;
 import firefly520.fireflymc.story.condition.StoryCondition;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import net.minecraft.network.chat.Component;
@@ -73,13 +76,20 @@ public final class StoryCodecs {
         String icon = optionalIcon(root);
         boolean initial = optionalBoolean(root, "initial", false);
         List<RequirementDefinition> requirements = root.has("requirements")
-            ? parseRequirements(root.get("requirements"))
+            ? parseRequirements(root.get("requirements"), "requirements")
             : List.of();
+        DifficultyRequirements difficultyRequirements = root.has("difficulty_requirements")
+            ? parseDifficultyRequirements(root.get("difficulty_requirements"))
+            : DifficultyRequirements.EMPTY;
+        ParsedHints hints = root.has("difficulty_hints")
+            ? parseDifficultyHints(root.get("difficulty_hints"))
+            : new ParsedHints(Map.of(), null);
         List<StoryAction> onComplete = root.has("on_complete")
             ? parseActions(root.get("on_complete"))
             : List.of();
 
-        rejectStateNameCollisions(requirements, onComplete);
+        validateCrossBranchRequirements(requirements, difficultyRequirements);
+        rejectStateNameCollisions(requirements, difficultyRequirements, onComplete);
 
         return new QuestDefinition(
             id,
@@ -90,8 +100,190 @@ public final class StoryCodecs {
             icon,
             initial,
             requirements,
+            difficultyRequirements,
+            hints.byTier(),
+            hints.noMobSpawning(),
             onComplete);
     }
+
+    private record ParsedHints(
+        Map<StoryDifficultyTier, Component> byTier,
+        Component noMobSpawning
+    ) {}
+
+    private static final Set<String> DIFFICULTY_KEYS = Set.of(
+        "peaceful", "easy", "normal", "hard", "hardcore", "no_mob_spawning");
+    private static final List<StoryDifficultyTier> REQUIRED_BASE_TIERS = List.of(
+        StoryDifficultyTier.PEACEFUL,
+        StoryDifficultyTier.EASY,
+        StoryDifficultyTier.NORMAL,
+        StoryDifficultyTier.HARD);
+    private static final Set<String> NO_MOB_TIER_KEYS = Set.of(
+        "easy", "normal", "hard", "hardcore");
+    private static final List<StoryDifficultyTier> REQUIRED_COMBAT_TIERS = List.of(
+        StoryDifficultyTier.EASY,
+        StoryDifficultyTier.NORMAL,
+        StoryDifficultyTier.HARD);
+
+    private static DifficultyRequirements parseDifficultyRequirements(JsonElement element) {
+        if (element == null || element.isJsonNull() || !element.isJsonObject()) {
+            throw new StoryDefinitionException("difficulty_requirements must be an object");
+        }
+        JsonObject object = element.getAsJsonObject();
+        for (String key : object.keySet()) {
+            if (!DIFFICULTY_KEYS.contains(key)) {
+                throw new StoryDefinitionException(
+                    "difficulty_requirements." + key + " is not a valid difficulty key");
+            }
+        }
+        Map<StoryDifficultyTier, List<RequirementDefinition>> byTier =
+            new EnumMap<>(StoryDifficultyTier.class);
+        for (StoryDifficultyTier tier : REQUIRED_BASE_TIERS) {
+            String key = tier.serializedName();
+            if (!object.has(key) || object.get(key).isJsonNull()) {
+                throw new StoryDefinitionException(
+                    "difficulty_requirements." + key + " is required");
+            }
+            byTier.put(tier, parseRequirements(
+                object.get(key), "difficulty_requirements." + key));
+        }
+        if (object.has("hardcore")) {
+            JsonElement hardcoreElement = object.get("hardcore");
+            if (hardcoreElement == null || hardcoreElement.isJsonNull()) {
+                throw new StoryDefinitionException(
+                    "difficulty_requirements.hardcore must be an array");
+            }
+            byTier.put(
+                StoryDifficultyTier.HARDCORE,
+                parseRequirements(hardcoreElement, "difficulty_requirements.hardcore")
+            );
+        }
+
+        Optional<List<RequirementDefinition>> sharedNoMob = Optional.empty();
+        Map<StoryDifficultyTier, List<RequirementDefinition>> noMobByTier =
+            new EnumMap<>(StoryDifficultyTier.class);
+        if (object.has("no_mob_spawning")) {
+            JsonElement noMobElement = object.get("no_mob_spawning");
+            if (noMobElement == null || noMobElement.isJsonNull()) {
+                throw new StoryDefinitionException(
+                    "difficulty_requirements.no_mob_spawning must be an array or object");
+            }
+            if (noMobElement.isJsonArray()) {
+                sharedNoMob = Optional.of(parseRequirements(
+                    noMobElement, "difficulty_requirements.no_mob_spawning"));
+            } else if (noMobElement.isJsonObject()) {
+                JsonObject noMobObject = noMobElement.getAsJsonObject();
+                for (String key : noMobObject.keySet()) {
+                    if (!NO_MOB_TIER_KEYS.contains(key)) {
+                        throw new StoryDefinitionException(
+                            "difficulty_requirements.no_mob_spawning." + key
+                                + " is not a valid combat difficulty key");
+                    }
+                }
+                for (StoryDifficultyTier tier : REQUIRED_COMBAT_TIERS) {
+                    String key = tier.serializedName();
+                    if (!noMobObject.has(key) || noMobObject.get(key).isJsonNull()) {
+                        throw new StoryDefinitionException(
+                            "difficulty_requirements.no_mob_spawning." + key + " is required");
+                    }
+                    noMobByTier.put(tier, parseRequirements(
+                        noMobObject.get(key),
+                        "difficulty_requirements.no_mob_spawning." + key));
+                }
+                if (noMobObject.has("hardcore")) {
+                    JsonElement hardcoreNoMob = noMobObject.get("hardcore");
+                    if (hardcoreNoMob == null || hardcoreNoMob.isJsonNull()) {
+                        throw new StoryDefinitionException(
+                            "difficulty_requirements.no_mob_spawning.hardcore must be an array");
+                    }
+                    noMobByTier.put(
+                        StoryDifficultyTier.HARDCORE,
+                        parseRequirements(
+                            hardcoreNoMob,
+                            "difficulty_requirements.no_mob_spawning.hardcore"));
+                }
+            } else {
+                throw new StoryDefinitionException(
+                    "difficulty_requirements.no_mob_spawning must be an array or object");
+            }
+        }
+        return new DifficultyRequirements(true, byTier, sharedNoMob, noMobByTier);
+    }
+
+    private static ParsedHints parseDifficultyHints(JsonElement element) {
+        if (element == null || element.isJsonNull() || !element.isJsonObject()) {
+            throw new StoryDefinitionException("difficulty_hints must be an object");
+        }
+        JsonObject object = element.getAsJsonObject();
+        Map<StoryDifficultyTier, Component> byTier = new EnumMap<>(StoryDifficultyTier.class);
+        Component noMob = null;
+        for (String key : object.keySet()) {
+            if (!DIFFICULTY_KEYS.contains(key)) {
+                throw new StoryDefinitionException(
+                    "difficulty_hints." + key + " is not a valid difficulty key");
+            }
+            Component hint = parseComponentOrThrow(
+                object.get(key), "difficulty_hints." + key);
+            if ("no_mob_spawning".equals(key)) {
+                noMob = hint;
+            } else {
+                byTier.put(StoryDifficultyTier.fromSerializedName(key), hint);
+            }
+        }
+        return new ParsedHints(byTier, noMob);
+    }
+
+    private static void validateCrossBranchRequirements(
+        List<RequirementDefinition> base,
+        DifficultyRequirements difficultyRequirements
+    ) {
+        if (difficultyRequirements.isEmpty()) {
+            return;
+        }
+        Map<String, BranchRequirementRef> seen = new HashMap<>();
+        Set<String> baseIds = new HashSet<>();
+        for (int index = 0; index < base.size(); index++) {
+            RequirementDefinition requirement = base.get(index);
+            String field = "requirements[" + index + "]";
+            baseIds.add(requirement.id());
+            seen.put(requirement.id(), new BranchRequirementRef(field, requirement));
+        }
+
+        for (DifficultyRequirements.ResolvedBranch branch :
+            difficultyRequirements.declaredBranches()) {
+            List<RequirementDefinition> list = branch.requirements();
+            for (int index = 0; index < list.size(); index++) {
+                RequirementDefinition requirement = list.get(index);
+                String field = branch.branchPath() + "[" + index + "]";
+                if (baseIds.contains(requirement.id())) {
+                    throw new StoryDefinitionException(
+                        field + ".id duplicates common requirement " + requirement.id());
+                }
+                BranchRequirementRef previous = seen.putIfAbsent(
+                    requirement.id(), new BranchRequirementRef(field, requirement));
+                if (previous != null) {
+                    if (previous.requirement().stateVersion() != requirement.stateVersion()) {
+                        throw new StoryDefinitionException(
+                            field + ".state_version conflicts with " + previous.field()
+                                + " for shared requirement " + requirement.id());
+                    }
+                    ConditionPersistence expectedPersistence =
+                        previous.requirement().condition().persistence();
+                    ConditionPersistence actualPersistence =
+                        requirement.condition().persistence();
+                    if (expectedPersistence != actualPersistence) {
+                        throw new StoryDefinitionException(
+                            field + ".type persistence (" + actualPersistence
+                                + ") conflicts with " + previous.field()
+                                + " (" + expectedPersistence + ") for shared requirement "
+                                + requirement.id());
+                    }
+                }
+            }
+        }
+    }
+
+    private record BranchRequirementRef(String field, RequirementDefinition requirement) {}
 
     private static List<Component> parseDescription(JsonElement element) {
         if (element == null || element.isJsonNull()) {
@@ -128,19 +320,22 @@ public final class StoryCodecs {
         return icon;
     }
 
-    private static List<RequirementDefinition> parseRequirements(JsonElement element) {
+    private static List<RequirementDefinition> parseRequirements(
+        JsonElement element,
+        String fieldPrefix
+    ) {
         if (element == null || element.isJsonNull()) {
-            throw new StoryDefinitionException("requirements must be an array");
+            throw new StoryDefinitionException(fieldPrefix + " must be an array");
         }
         if (!element.isJsonArray()) {
-            throw new StoryDefinitionException("requirements must be an array");
+            throw new StoryDefinitionException(fieldPrefix + " must be an array");
         }
 
         JsonArray array = element.getAsJsonArray();
         List<RequirementDefinition> result = new ArrayList<>(array.size());
         Set<String> seenIds = new HashSet<>();
         for (int index = 0; index < array.size(); index++) {
-            String field = "requirements[" + index + "]";
+            String field = fieldPrefix + "[" + index + "]";
             JsonElement item = array.get(index);
             if (!item.isJsonObject()) {
                 throw new StoryDefinitionException(field + " must be an object");
@@ -157,9 +352,15 @@ public final class StoryCodecs {
             } catch (RuntimeException exception) {
                 throw new StoryDefinitionException(field + "." + message(exception));
             }
+            Component label;
+            try {
+                label = optionalComponent(object, "label");
+            } catch (RuntimeException exception) {
+                throw new StoryDefinitionException(field + "." + message(exception));
+            }
             StoryCondition condition = parseCondition(object, field);
             try {
-                result.add(new RequirementDefinition(id, stateVersion, condition));
+                result.add(new RequirementDefinition(id, stateVersion, condition, label));
             } catch (RuntimeException exception) {
                 throw new StoryDefinitionException(field + ": " + message(exception));
             }
@@ -229,6 +430,7 @@ public final class StoryCodecs {
 
     private static void rejectStateNameCollisions(
         List<RequirementDefinition> requirements,
+        DifficultyRequirements difficultyRequirements,
         List<StoryAction> actions
     ) {
         Map<StoryCondition.Scope, Set<String>> flags = new EnumMap<>(StoryCondition.Scope.class);
@@ -241,6 +443,14 @@ public final class StoryCodecs {
         for (RequirementDefinition requirement : requirements) {
             if (requirement.condition() instanceof FlagCondition flag) {
                 flags.get(flag.scope()).add(flag.flag());
+            }
+        }
+        for (DifficultyRequirements.ResolvedBranch branch :
+            difficultyRequirements.declaredBranches()) {
+            for (RequirementDefinition requirement : branch.requirements()) {
+                if (requirement.condition() instanceof FlagCondition flag) {
+                    flags.get(flag.scope()).add(flag.flag());
+                }
             }
         }
 
