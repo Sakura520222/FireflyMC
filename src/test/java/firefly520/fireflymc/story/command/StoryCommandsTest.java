@@ -3,7 +3,6 @@ package firefly520.fireflymc.story.command;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
@@ -50,14 +49,12 @@ class StoryCommandsTest {
         ResourceLocation.parse("fireflymc:unknown");
     private static final ResourceLocation EVENT =
         ResourceLocation.parse("fireflymc:custom");
-    private static final UUID EXECUTOR = UUID.randomUUID();
-    private static final UUID OTHER_EXECUTOR = UUID.randomUUID();
     private static final UUID TARGET = UUID.randomUUID();
 
     @Test
     void registersTheExactStoryTreeWithCommandPermissions() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
-        StoryCommands.register(dispatcher, new StoryResetTokens(), disabledOperations());
+        StoryCommands.register(dispatcher, disabledOperations());
 
         CommandNode<CommandSourceStack> firefly = dispatcher.getRoot().getChild("fireflymc");
         CommandNode<CommandSourceStack> story = firefly.getChild("story");
@@ -77,15 +74,17 @@ class StoryCommandsTest {
             "complete", "counter", "trigger")) {
             assertEquals(2, permission(story.getChild(name)), name);
         }
-        assertEquals(
-            Set.of("player", "world", "confirm"),
-            childNames(story.getChild("reset")));
+        CommandNode<CommandSourceStack> reset = story.getChild("reset");
+        assertEquals(Set.of("player", "world"), childNames(reset));
+        assertEquals(Set.of("player"), childNames(reset.getChild("player")));
+        assertNotNull(reset.getChild("player").getChild("player").getCommand());
+        assertNotNull(reset.getChild("world").getCommand());
     }
 
     @Test
     void namespacedQuestAndEventIdsParseWithoutQuotes() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
-        StoryCommands.register(dispatcher, new StoryResetTokens(), disabledOperations());
+        StoryCommands.register(dispatcher, disabledOperations());
         for (String command : List.of(
             "unlock fireflymc:prologue/find_memory",
             "complete fireflymc:prologue/find_memory",
@@ -101,7 +100,7 @@ class StoryCommandsTest {
     void worldFlagCommandDoesNotRequireAPlayerArgument() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
         RecordingOperations operations = new RecordingOperations();
-        StoryCommands.register(dispatcher, new StoryResetTokens(), operations);
+        StoryCommands.register(dispatcher, operations);
         assertEquals(1, assertDoesNotThrow(() -> dispatcher.execute(
             "fireflymc story setflag world prologue.ready true", source(2, new RecordingSource()))));
     }
@@ -109,9 +108,8 @@ class StoryCommandsTest {
     @Test
     void commandRegistrationHappensOnlyOncePerDispatcher() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
-        StoryResetTokens tokens = new StoryResetTokens();
-        StoryCommands.register(dispatcher, tokens, disabledOperations());
-        StoryCommands.register(dispatcher, tokens, disabledOperations());
+        StoryCommands.register(dispatcher, disabledOperations());
+        StoryCommands.register(dispatcher, disabledOperations());
 
         assertEquals(1, dispatcher.getRoot().getChild("fireflymc").getChildren()
             .stream()
@@ -126,7 +124,7 @@ class StoryCommandsTest {
             .<CommandSourceStack>literal("fireflymc")
             .then(com.mojang.brigadier.builder.LiteralArgumentBuilder
                 .<CommandSourceStack>literal("existing")));
-        StoryCommands.register(dispatcher, new StoryResetTokens(), disabledOperations());
+        StoryCommands.register(dispatcher, disabledOperations());
 
         CommandNode<CommandSourceStack> firefly = dispatcher.getRoot().getChild("fireflymc");
         assertEquals(Set.of("existing", "story"), childNames(firefly));
@@ -138,7 +136,7 @@ class StoryCommandsTest {
     @Test
     void level2SourceCannotReachResetButCanUseOtherStoryCommands() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
-        StoryCommands.register(dispatcher, new StoryResetTokens(), disabledOperations());
+        StoryCommands.register(dispatcher, disabledOperations());
         RecordingSource commandSource = new RecordingSource();
 
         assertThrowsExactly(com.mojang.brigadier.exceptions.CommandSyntaxException.class,
@@ -218,23 +216,21 @@ class StoryCommandsTest {
     }
 
     @Test
-    void activeStoryTransactionFailsCommandsClosedBeforeTokensOrOperations() {
+    void activeStoryTransactionFailsCommandsClosedBeforeOperations() {
         RecordingOperations operations = new RecordingOperations();
         operations.activeTransaction = true;
-        StoryResetTokens tokens = new StoryResetTokens();
-        StoryCommands commands = new StoryCommands(tokens, operations, () -> 10_000);
+        StoryCommands commands = new StoryCommands(operations);
         RecordingSource output = new RecordingSource();
 
         assertEquals(0, commands.setFlag(source(2, output), TARGET,
             StoryCondition.Scope.PLAYER, "flag", true));
-        assertEquals(0, commands.resetIssue(source(4, output), EXECUTOR, TARGET,
-            StoryResetTokens.Scope.PLAYER));
+        assertEquals(0, commands.reset(source(4, output), TARGET,
+            StoryCondition.Scope.PLAYER));
 
         assertEquals(List.of(
             "Story command is inside a story transaction",
             "Story command is inside a story transaction"), output.messages);
         assertEquals(List.of(), operations.calls);
-        assertEquals(null, tokens.issued("anything", 10_000));
     }
 
     @Test
@@ -378,18 +374,6 @@ class StoryCommandsTest {
     }
 
     @Test
-    void nonPlayerExecutorIdentityIsSeparatedByName() {
-        UUID console = StoryCommands.executorId(
-            sourceNamed("Server", new RecordingSource()));
-        UUID rcon = StoryCommands.executorId(
-            sourceNamed("Rcon", new RecordingSource()));
-
-        assertNotEquals(console, rcon);
-        assertNotEquals(StoryResetTokens.WORLD_TARGET, console);
-        assertNotEquals(StoryResetTokens.WORLD_TARGET, rcon);
-    }
-
-    @Test
     void statusUsesTheResolvedTargetAndSendsOnlyOperatorSafeState() {
         RecordingOperations operations = new RecordingOperations();
         operations.quests.put(QUEST, quest(QUEST, List.of(), List.of()));
@@ -405,31 +389,129 @@ class StoryCommandsTest {
     }
 
     @Test
-    void resetIssuesAConfirmationAndOnlyAStoredExactMatchExecutesIt() {
-        StoryResetTokens tokens = new StoryResetTokens();
+    void resetPlayerExecutesImmediatelyInSingleStep() {
+        StoryEngine.CommandApi api = StoryEngine.CommandApi.of(
+            StoryEngine.CommandApi.production().isolated());
+        StoryProgress progress = new StoryProgress();
+        progress.activate(QUEST);
+        progress.setFlag("player_flag", true);
+        progress.setVar("player_var", 5, Integer.MIN_VALUE, Integer.MAX_VALUE);
+        progress.setTrackedQuest(QUEST);
+        WorldStoryState world = new WorldStoryState();
+        world.setFlag("world_preserved", true);
+        List<String> dirty = new ArrayList<>();
+        StoryEngine.StoryCommandContext<Object> playerContext =
+            new StoryEngine.StoryCommandContext<>(
+                TARGET,
+                new Object(),
+                progress,
+                world,
+                StoryRuntimeSnapshot.empty(),
+                QuestEvaluator.CurrentState.empty(),
+                noopEffects(),
+                ignored -> dirty.add("player"),
+                () -> dirty.add("world"),
+                () -> true,
+                true
+            );
         RecordingOperations operations = new RecordingOperations();
-        StoryCommands commands = new StoryCommands(tokens, operations, () -> 10_000);
+        operations.resetHandler = (target, scope) -> {
+            assertEquals(TARGET, target);
+            assertEquals(StoryCondition.Scope.PLAYER, scope);
+            return api.resetPlayer(playerContext);
+        };
+        StoryCommands commands = commands(operations);
         RecordingSource output = new RecordingSource();
-        String token = tokens.issue(EXECUTOR, TARGET,
-            StoryResetTokens.Scope.PLAYER, 10_000);
 
-        assertEquals(1, commands.resetIssue(source(4, output), EXECUTOR, TARGET,
-            StoryResetTokens.Scope.PLAYER));
-        assertTrue(output.messages.getFirst().startsWith(
-            "Run /fireflymc story reset confirm "));
+        assertEquals(1, commands.reset(source(4, output), TARGET, StoryCondition.Scope.PLAYER));
 
-        assertEquals(0, commands.resetConfirm(source(4, output), EXECUTOR,
-            "not-a-token"));
-        assertEquals(0, commands.resetConfirm(source(4, output), OTHER_EXECUTOR,
-            token));
+        assertEquals(List.of("Story command completed"), output.messages);
+        assertEquals(List.of("reset=" + TARGET + ":PLAYER"), operations.calls);
+        assertSame(QuestState.LOCKED, progress.getQuestState(QUEST));
+        assertFalse(progress.getFlag("player_flag"));
+        assertEquals(0, progress.getVar("player_var"));
+        assertTrue(progress.trackedQuest().isEmpty());
+        assertTrue(world.getFlag("world_preserved"));
+        assertEquals(List.of("player"), dirty);
+    }
+
+    @Test
+    void resetWorldExecutesImmediatelyInSingleStep() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        RecordingOperations recording = new RecordingOperations();
+        StoryCommands.register(dispatcher, recording);
+        RecordingSource output = new RecordingSource();
+
+        assertEquals(1, assertDoesNotThrow(() -> dispatcher.execute(
+            "fireflymc story reset world", source(4, output))));
+        assertEquals(List.of("Story command completed"), output.messages);
+        assertEquals(List.of("reset=null:WORLD"), recording.calls);
+
+        List<String> worldDirty = new ArrayList<>();
+        WorldStoryState world = new WorldStoryState();
+        world.setFlag("gate", true);
+        world.setVar("stage", 3, Integer.MIN_VALUE, Integer.MAX_VALUE);
+        StoryCommands.TestProductionOperations production = StoryCommands.productionOperationsForTest(
+            ignored -> worldDirty.add("world"),
+            world
+        );
+
+        assertEquals(
+            StoryEngine.CommandResult.PERFORMED,
+            production.operations().reset(null, null, StoryCondition.Scope.WORLD));
+        assertTrue(world.flags().isEmpty());
+        assertTrue(world.vars().isEmpty());
+        assertEquals(List.of("world"), worldDirty);
+        assertTrue(production.hasPendingReconcile().getAsBoolean());
+    }
+
+    @Test
+    void resetPlayerRejectsOfflineOrMissingTargetWithoutMutation() {
+        RecordingOperations operations = new RecordingOperations();
+        operations.result = StoryEngine.CommandResult.TARGET_OFFLINE;
+        StoryCommands commands = commands(operations);
+        RecordingSource output = new RecordingSource();
+
+        assertEquals(0, commands.reset(source(4, output), null, StoryCondition.Scope.PLAYER));
+        assertEquals(List.of("An online target player is required"), output.messages);
         assertEquals(List.of(), operations.calls);
 
-        assertEquals(1, commands.resetConfirm(source(4, output), EXECUTOR, token));
+        output.messages.clear();
+        assertEquals(0, commands.reset(source(4, output), TARGET, StoryCondition.Scope.PLAYER));
+        assertEquals(List.of("Target player is offline"), output.messages);
         assertEquals(List.of("reset=" + TARGET + ":PLAYER"), operations.calls);
+
+        StoryCommands.TestProductionOperations production = StoryCommands.productionOperationsForTest(
+            ignored -> { },
+            new WorldStoryState()
+        );
+        assertEquals(
+            StoryEngine.CommandResult.TARGET_OFFLINE,
+            production.operations().reset(null, TARGET, StoryCondition.Scope.PLAYER));
+    }
+
+    @Test
+    void resetBelowLevel4DoesNotExecuteAndConfirmSubcommandIsRemoved() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        RecordingOperations operations = new RecordingOperations();
+        StoryCommands.register(dispatcher, operations);
+        RecordingSource output = new RecordingSource();
+
+        assertThrowsExactly(com.mojang.brigadier.exceptions.CommandSyntaxException.class,
+            () -> dispatcher.execute("fireflymc story reset world", source(3, output)));
+        assertThrowsExactly(com.mojang.brigadier.exceptions.CommandSyntaxException.class,
+            () -> dispatcher.execute("fireflymc story reset confirm fake-token", source(4, output)));
+
+        StoryCommands commands = commands(operations);
+        for (int level = 0; level <= 3; level++) {
+            assertEquals(0, commands.reset(source(level, output), TARGET, StoryCondition.Scope.PLAYER));
+            assertEquals(0, commands.reset(source(level, output), null, StoryCondition.Scope.WORLD));
+        }
+        assertEquals(List.of(), operations.calls);
     }
 
     private static StoryCommands commands(StoryCommands.Operations operations) {
-        return new StoryCommands(new StoryResetTokens(), operations, () -> 10_000);
+        return new StoryCommands(operations);
     }
 
     private static StoryCommands.Operations disabledOperations() {
@@ -529,6 +611,12 @@ class StoryCommandsTest {
         private boolean onServerThread = true;
         private boolean activeTransaction;
         private StoryEngine.CommandResult result = StoryEngine.CommandResult.PERFORMED;
+        @Nullable
+        private java.util.function.BiFunction<
+            UUID,
+            StoryCondition.Scope,
+            StoryEngine.CommandResult
+        > resetHandler;
 
         @Override
         public boolean onServerThread(@Nullable MinecraftServer server) {
@@ -643,12 +731,82 @@ class StoryCommandsTest {
         @Override
         public StoryEngine.CommandResult reset(
             @Nullable MinecraftServer server,
-            UUID target,
-            StoryResetTokens.Scope scope
+            @Nullable UUID target,
+            StoryCondition.Scope scope
         ) {
             calls.add("reset=" + target + ":" + scope);
-            return result;
+            return resetHandler != null ? resetHandler.apply(target, scope) : result;
         }
+    }
+
+    private static ActionExecutor.Effects<Object> noopEffects() {
+        return new ActionExecutor.Effects<>() {
+            @Override
+            public boolean isServerThread(Object player) {
+                return true;
+            }
+
+            @Override
+            public boolean setFlag(
+                Object player,
+                StoryCondition.Scope scope,
+                String flag,
+                boolean value
+            ) {
+                return false;
+            }
+
+            @Override
+            public boolean setPlayerVar(
+                Object player,
+                String variable,
+                ActionTypes.SetVarAction.Operation operation,
+                int amount,
+                @Nullable Integer min,
+                @Nullable Integer max
+            ) {
+                return false;
+            }
+
+            @Override
+            public void unlockQuest(Object player, ResourceLocation quest) { }
+
+            @Override
+            public ItemStack addToInventory(Object player, ResourceLocation item, int count) {
+                return ItemStack.EMPTY;
+            }
+
+            @Override
+            public void dropAtFeet(Object player, ItemStack remaining) { }
+
+            @Override
+            public void playSound(Object player, ResourceLocation sound, float volume, float pitch) { }
+
+            @Override
+            public void showTitle(
+                Object player,
+                Component title,
+                @Nullable Component subtitle,
+                int fadeIn,
+                int stay,
+                int fadeOut
+            ) { }
+
+            @Override
+            public void sendMessage(Object player, Component message) { }
+
+            @Override
+            public void executeCommand(Object player, String command) { }
+
+            @Override
+            public void teleport(
+                Object player,
+                ResourceLocation dimension,
+                double x,
+                double y,
+                double z
+            ) { }
+        };
     }
 
 }

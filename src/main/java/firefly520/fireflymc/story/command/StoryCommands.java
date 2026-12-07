@@ -45,32 +45,20 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
-import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import org.jetbrains.annotations.Nullable;
 
 /** Server-only operator command tree for the approved Story Engine v1 surface. */
 @EventBusSubscriber(modid = FireflyMCMod.MODID)
 public final class StoryCommands {
     private static final org.slf4j.Logger LOGGER = LogUtils.getLogger();
-    private static final StoryResetTokens TOKENS = new StoryResetTokens();
     private static final StoryCommands PRODUCTION = new StoryCommands(
-        TOKENS,
-        ProductionOperations.INSTANCE,
-        System::currentTimeMillis
+        ProductionOperations.INSTANCE
     );
 
-    private final StoryResetTokens tokens;
     private final Operations operations;
-    private final java.util.function.LongSupplier clock;
 
-    StoryCommands(
-        StoryResetTokens tokens,
-        Operations operations,
-        java.util.function.LongSupplier clock
-    ) {
-        this.tokens = Objects.requireNonNull(tokens, "tokens");
+    StoryCommands(Operations operations) {
         this.operations = Objects.requireNonNull(operations, "operations");
-        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public interface Operations {
@@ -143,8 +131,8 @@ public final class StoryCommands {
 
         StoryEngine.CommandResult reset(
             @Nullable MinecraftServer server,
-            UUID target,
-            StoryResetTokens.Scope scope
+            @Nullable UUID target,
+            StoryCondition.Scope scope
         );
     }
 
@@ -153,18 +141,11 @@ public final class StoryCommands {
         PRODUCTION.register(event.getDispatcher());
     }
 
-    @SubscribeEvent
-    static void onServerStopping(ServerStoppingEvent event) {
-        TOKENS.clear();
-    }
-
     static void register(
         CommandDispatcher<CommandSourceStack> dispatcher,
-        StoryResetTokens tokens,
         Operations operations
     ) {
-        new StoryCommands(tokens, operations, System::currentTimeMillis)
-            .register(dispatcher);
+        new StoryCommands(operations).register(dispatcher);
     }
 
     record TestProductionOperations(
@@ -240,20 +221,15 @@ public final class StoryCommands {
                 .requires(source -> source.hasPermission(4))
                 .then(Commands.literal("player")
                     .then(Commands.argument("player", EntityArgument.player())
-                        .executes(context -> resetIssue(
-                            context,
+                        .executes(context -> reset(
+                            context.getSource(),
                             EntityArgument.getPlayer(context, "player").getUUID(),
-                            StoryResetTokens.Scope.PLAYER))))
+                            StoryCondition.Scope.PLAYER))))
                 .then(Commands.literal("world")
-                    .executes(context -> resetIssue(
-                        context,
-                        StoryResetTokens.WORLD_TARGET,
-                        StoryResetTokens.Scope.WORLD)))
-                .then(Commands.literal("confirm")
-                    .then(Commands.argument("token", StringArgumentType.word())
-                        .executes(context -> resetConfirm(
-                            context,
-                            StringArgumentType.getString(context, "token"))))));
+                    .executes(context -> reset(
+                        context.getSource(),
+                        null,
+                        StoryCondition.Scope.WORLD))));
 
         LiteralArgumentBuilder<CommandSourceStack> firefly = Commands.literal("fireflymc")
             .then(story);
@@ -559,69 +535,27 @@ public final class StoryCommands {
         }
     }
 
-    private int resetIssue(
-        CommandContext<CommandSourceStack> context,
-        UUID target,
-        StoryResetTokens.Scope scope
-    ) {
-        CommandSourceStack source = context.getSource();
-        UUID executor = executorId(source);
-        return resetIssue(source, executor, target, scope);
-    }
-
-    int resetIssue(
+    int reset(
         CommandSourceStack source,
-        UUID executor,
-        UUID target,
-        StoryResetTokens.Scope scope
+        @Nullable UUID target,
+        StoryCondition.Scope scope
     ) {
         if (!hasAccess(source) || !source.hasPermission(4)) {
             return 0;
         }
-        try {
-            String token = tokens.issue(executor, target, scope, clock.getAsLong());
-            source.sendSuccess(() -> Component.literal(
-                "Run /fireflymc story reset confirm " + token), false);
-            return 1;
-        } catch (RuntimeException exception) {
-            return runtimeFailure(source, "reset.issue", exception);
-        }
-    }
-
-    private int resetConfirm(CommandContext<CommandSourceStack> context, String token) {
-        return resetConfirm(context.getSource(), executorId(context.getSource()), token);
-    }
-
-    int resetConfirm(CommandSourceStack source, UUID executor, String token) {
-        if (!hasAccess(source) || !source.hasPermission(4)) {
-            return 0;
-        }
-        long now = clock.getAsLong();
-        StoryResetTokens.IssuedToken issued = tokens.issued(token, now);
-        if (issued == null
-            || now >= issued.expiresAt()
-            || !issued.executorId().equals(executor)) {
-            return fail(source, "Reset confirmation expired or invalid");
-        }
-        if (issued.scope() == StoryResetTokens.Scope.PLAYER
-            && source.getServer() != null
-            && source.getServer().getPlayerList().getPlayer(issued.targetId()) == null) {
-            return fail(source, "Target player is offline");
-        }
-        if (!tokens.consume(
-            token,
-            executor,
-            issued.targetId(),
-            issued.scope(),
-            now
-        )) {
-            return fail(source, "Reset confirmation expired or invalid");
+        if (scope == StoryCondition.Scope.PLAYER) {
+            if (!requireTarget(source, target)) {
+                return 0;
+            }
+            if (source.getServer() != null
+                && source.getServer().getPlayerList().getPlayer(target) == null) {
+                return fail(source, "Target player is offline");
+            }
         }
         try {
-            return report(source, operations.reset(
-                source.getServer(), issued.targetId(), issued.scope()));
+            return report(source, operations.reset(source.getServer(), target, scope));
         } catch (RuntimeException exception) {
-            return runtimeFailure(source, "reset.confirm", exception);
+            return runtimeFailure(source, "reset", exception);
         }
     }
 
@@ -715,16 +649,8 @@ public final class StoryCommands {
         return fail(source, "Story command failed");
     }
 
-    static UUID executorId(CommandSourceStack source) {
-        ServerPlayer player = source.getPlayer();
-        if (player != null) {
-            return player.getUUID();
-        }
-        String identity = "fireflymc:non-player:" + source.getTextName();
-        return UUID.nameUUIDFromBytes(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-    }
-
     static final class ProductionOperations implements Operations {
+        private static final UUID WORLD_TARGET = new UUID(0L, 0L);
         private static final ProductionOperations INSTANCE = new ProductionOperations();
         private final StoryEngine.CommandApi engine;
         private final java.util.function.Consumer<Object> markWorldDirty;
@@ -999,10 +925,10 @@ public final class StoryCommands {
         @Override
         public StoryEngine.CommandResult reset(
             @Nullable MinecraftServer server,
-            UUID target,
-            StoryResetTokens.Scope scope
+            @Nullable UUID target,
+            StoryCondition.Scope scope
         ) {
-            if (scope == StoryResetTokens.Scope.PLAYER) {
+            if (scope == StoryCondition.Scope.PLAYER) {
                 ServerPlayer player = onlinePlayer(server, target);
                 if (player == null) {
                     return StoryEngine.CommandResult.TARGET_OFFLINE;
@@ -1012,7 +938,7 @@ public final class StoryCommands {
             StoryEngine.CommandResult result = engine.resetWorld(
                 world(server),
                 () -> markWorldDirty.accept(server),
-                server::isSameThread
+                server != null ? server::isSameThread : () -> injectedWorld != null
             );
             if (result != StoryEngine.CommandResult.NESTED_TRANSACTION) {
                 engine.scheduleReconcile();
@@ -1033,7 +959,7 @@ public final class StoryCommands {
             WorldStoryState world
         ) {
             return new StoryEngine.StoryCommandContext<>(
-                StoryResetTokens.WORLD_TARGET,
+                WORLD_TARGET,
                 new Object(),
                 new StoryProgress(),
                 world,

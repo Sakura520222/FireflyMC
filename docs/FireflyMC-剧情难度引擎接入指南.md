@@ -229,7 +229,7 @@ progress.setEncounterCheckpoint(
 );
 ```
 
-- 存档格式与 NBT 字段向后兼容：未设置或清空时不会写入额外 NBT 键；玩家执行 `/fireflymc story reset player` 时会自动清空所有检查点。
+- 存档格式与 NBT 字段向后兼容：未设置或清空时不会写入额外 NBT 键；执行 `/fireflymc story reset player <player>` 时会直接清空所有检查点（单步生效，无需二次确认）。
 
 ---
 

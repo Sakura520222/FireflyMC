@@ -257,19 +257,13 @@ public final class StoryGameTests {
             assertState(helper, progress, "heard_voice", QuestState.COMPLETED);
             dispatcher.execute("fireflymc story setflag world gametest.preserved true", source);
             output.lines.clear();
-            dispatcher.execute("fireflymc story reset player story-commands", source);
-            assertState(helper, progress, "heard_voice", QuestState.COMPLETED);
-            String confirmation = output.lines.stream()
-                .filter(line -> line.contains("fireflymc story reset confirm "))
-                .findFirst().orElseThrow();
-            String token = confirmation.substring(confirmation.indexOf("confirm ") + 8).trim();
-            helper.assertValueEqual(dispatcher.execute("fireflymc story reset confirm " + token, source), 1,
-                "single-use reset confirmation");
+            helper.assertValueEqual(
+                dispatcher.execute("fireflymc story reset player story-commands", source),
+                1,
+                "single-step player reset");
             assertState(helper, progress, "first_light", QuestState.COMPLETED);
             assertState(helper, progress, "verify_route", QuestState.ACTIVE);
             helper.assertTrue(world.getFlag("gametest.preserved"), "player reset must preserve world scope");
-            helper.assertValueEqual(dispatcher.execute("fireflymc story reset confirm " + token, source), 0,
-                "used reset token must be rejected");
 
             helper.assertValueEqual(dispatcher.execute(
                 "fireflymc story setvar player story-commands gametest.steps add 2", source), 1,
@@ -291,12 +285,10 @@ public final class StoryGameTests {
                 "fireflymc story complete fireflymc:missing story-commands", source), 0,
                 "unknown quests must produce an operator error");
             output.lines.clear();
-            dispatcher.execute("fireflymc story reset world", source);
-            String worldConfirmation = output.lines.stream()
-                .filter(line -> line.contains("fireflymc story reset confirm "))
-                .findFirst().orElseThrow();
-            String worldToken = worldConfirmation.substring(worldConfirmation.indexOf("confirm ") + 8).trim();
-            dispatcher.execute("fireflymc story reset confirm " + worldToken, source);
+            helper.assertValueEqual(
+                dispatcher.execute("fireflymc story reset world", source),
+                1,
+                "single-step world reset");
             helper.assertTrue(world.flags().isEmpty() && world.vars().isEmpty(), "world reset scope");
             helper.assertValueEqual(progress.getVar("gametest.steps"), 2, "world reset preserves player state");
             assertState(helper, progress, "embers_end", QuestState.COMPLETED);
