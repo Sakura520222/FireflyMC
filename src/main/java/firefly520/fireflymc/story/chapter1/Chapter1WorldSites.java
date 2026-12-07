@@ -241,6 +241,20 @@ public final class Chapter1WorldSites extends SavedData {
         }
     }
 
+    public void unprotectBlock(BlockPos pos) {
+        if (pos != null && protectedBlocks.remove(pos)) {
+            setDirty();
+        }
+    }
+
+    /** Clears fixture bindings and protected blocks before an in-place integrity rebuild. */
+    public void resetBindingsForRebuild() {
+        roleToPos.clear();
+        posToRole.clear();
+        protectedBlocks.clear();
+        setDirty();
+    }
+
     public boolean isProtectedBlock(BlockPos pos) {
         if (pos == null || !initialized) {
             return false;

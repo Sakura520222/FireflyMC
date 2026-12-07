@@ -365,7 +365,10 @@ public final class Chapter1Runtime {
         extractYsmModel(server);
         Chapter1WorldSites sites = Chapter1WorldSites.get(server);
         if (sites.isInitialized()) {
-            fireflyNpc.ensureFireflyPresent(server.overworld(), sites);
+            ServerLevel overworld = server.overworld();
+            BlockPos anchor = sites.stationOrigin().orElseGet(overworld::getSharedSpawnPos);
+            Chapter1SiteBuilder.ensureStationBound(overworld, anchor);
+            fireflyNpc.ensureFireflyPresent(overworld, sites);
         }
     }
 

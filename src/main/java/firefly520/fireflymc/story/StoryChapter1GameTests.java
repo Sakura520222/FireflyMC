@@ -612,6 +612,80 @@ public final class StoryChapter1GameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "story_empty", batch = "story-chapter1-normal", timeoutTicks = 400)
+    public static void stationStaircaseIsSolidFlushWalkableAndOldBrokenSiteSelfHeals(
+        GameTestHelper helper
+    ) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel overworld = server.overworld();
+        Chapter1WorldSites sites = Chapter1WorldSites.get(server);
+        Chapter1Runtime runtime = Chapter1Runtime.instance();
+        WorldStoryState world = WorldStoryState.get(server);
+        CompoundTag worldBefore = world.serializeNBT(server.registryAccess());
+
+        try {
+            sites.clear();
+            try (PlayerSession session = new PlayerSession(helper, UUID.randomUUID(), "ch1-stairs")) {
+                completePersonalPrologue(session.player);
+                runPendingTasksAndFlush(server);
+                Chapter1WorldSites bound = runtime.ensureStationForPlayer(session.player);
+                helper.assertTrue(bound.isInitialized(), "Chapter 1 station must initialize");
+
+                // 1. Fresh station passes full 3D BFS walkability & stair continuity validation
+                var report = firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder
+                    .validateSiteIntegrity(overworld, bound);
+                helper.assertTrue(report.valid(),
+                    "Fresh Chapter 1 station must pass BFS & stair integrity: " + report.failures());
+
+                // 2. Verify every step 1..6 is a real NORTH stair with solid support underneath (no floating slabs)
+                BlockPos origin = bound.stationOrigin().orElseThrow();
+                for (int step = 1; step <= firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder.HIGH_TERMINAL_ELEVATION; step++) {
+                    BlockPos stairPos = origin.offset(
+                        firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder.STAIR_COLUMN_X,
+                        step,
+                        firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder.STAIR_START_Z + 1 - step
+                    );
+                    var stairState = overworld.getBlockState(stairPos);
+                    helper.assertTrue(
+                        stairState.getBlock() instanceof net.minecraft.world.level.block.StairBlock,
+                        "Step " + step + " must be a real StairBlock");
+                    helper.assertFalse(
+                        overworld.getBlockState(stairPos.below()).isAir(),
+                        "Step " + step + " must have solid support beneath it (no floating)");
+                }
+
+                // 3. Simulate an old-save broken station (floating slabs + missing step 5) -> must self-heal in place!
+                BlockPos brokenStep5 = origin.offset(
+                    firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder.STAIR_COLUMN_X,
+                    5,
+                    firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder.STAIR_START_Z + 1 - 5
+                );
+                overworld.setBlock(brokenStep5, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(),
+                    net.minecraft.world.level.block.Block.UPDATE_ALL);
+                overworld.setBlock(brokenStep5.below(), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(),
+                    net.minecraft.world.level.block.Block.UPDATE_ALL);
+                var brokenReport = firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder
+                    .validateSiteIntegrity(overworld, bound);
+                helper.assertFalse(brokenReport.valid(),
+                    "Broken floating/gap staircase must fail integrity check");
+
+                firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder.ensureStationBound(overworld, origin);
+                var healedReport = firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder
+                    .validateSiteIntegrity(overworld, bound);
+                helper.assertTrue(healedReport.valid(),
+                    "Old-save broken station must self-heal in place: " + healedReport.failures());
+                helper.assertValueEqual(bound.stationOrigin().orElseThrow(), origin,
+                    "In-place self-healing must preserve stationOrigin coordinates");
+            }
+        } finally {
+            cleanupFireflyEntity(overworld, sites);
+            sites.clear();
+            world.deserializeNBT(server.registryAccess(), worldBefore);
+            world.setDirty();
+        }
+        helper.succeed();
+    }
+
     @GameTest(template = "story_empty", batch = "story-chapter1-normal", timeoutTicks = 200)
     public static void noticeBoardPopulatesBookSafelyInDedicatedServerMode(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
