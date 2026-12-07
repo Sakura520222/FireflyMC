@@ -56,8 +56,13 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.LecternBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityMobGriefingEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.event.level.PistonEvent;
@@ -757,6 +762,229 @@ public final class StoryPrologueGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "story_empty", batch = "story-prologue-v2-encounter-exits", timeoutTicks = 600)
+    public static void stage4EncounterRetreatDeathRespawnDisconnectAndVictoryWalkableExit(
+        GameTestHelper helper
+    ) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel overworld = server.overworld();
+        WorldStoryState world = WorldStoryState.get(server);
+        PrologueWorldSites sites = PrologueWorldSites.get(server);
+        CompoundTag worldBefore = world.serializeNBT(server.registryAccess());
+        Difficulty difficultyBefore = server.getWorldData().getDifficulty();
+        boolean spawningBefore = server.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING);
+
+        try {
+            sites.clear();
+            PrologueRuntime runtime = PrologueRuntime.instance();
+            runtime.encounters().clearAll();
+            server.setDifficulty(Difficulty.NORMAL, true);
+            server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(true, server);
+            runPendingTasksAndFlush(server);
+
+            try (
+                PlayerSession alpha = new PlayerSession(helper, UUID.randomUUID(), "enc-alpha");
+                PlayerSession beta = new PlayerSession(helper, UUID.randomUUID(), "enc-beta")
+            ) {
+                PrologueWorldSites built = runtime.ensureSitesForPlayer(alpha.player);
+                BlockPos stage4Origin = built.stage4Origin().orElseThrow();
+                BlockPos deckExpected = stage4Origin.offset(6, 1, 8);
+
+                // Advance both Alpha & Beta to Stage 4 combat ready under Normal.
+                advancePlayerToStage4Ready(runtime, built, alpha.player);
+                advancePlayerToStage4Ready(runtime, built, beta.player);
+                runPendingTasksAndFlush(server);
+
+                // ---- Path 1 & 2: Enter -> verify sealed exit + retreat lever -> damage -> retreat -> re-enter ----
+                alpha.drainChat();
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_START_BELL);
+                runPendingTasksAndFlush(server);
+
+                PrologueEncounterService.ActiveEncounter enc1 =
+                    runtime.encounters().activeEncounter(alpha.player.getUUID()).orElseThrow();
+                BlockPos slot0Origin = enc1.slotOrigin();
+                BlockPos slot0Center = slot0Origin.offset(8, 1, 8);
+                BlockPos slot0Gate = PrologueSiteBuilder.arenaExitGateCenter(slot0Origin);
+                BlockPos slot0Lever = PrologueSiteBuilder.arenaRetreatLeverPos(slot0Origin);
+
+                helper.assertTrue(overworld.getBlockState(slot0Gate).is(Blocks.IRON_BARS),
+                    "Arena north exit gate must be sealed with iron bars during active combat");
+                helper.assertTrue(overworld.getBlockState(slot0Lever).is(Blocks.LEVER),
+                    "Inside-arena retreat lever must be placed on north wall");
+                helper.assertTrue(!PrologueSiteBuilder.isWalkablyConnected(
+                    overworld, slot0Center, built.posOf(PrologueFixtureRole.S4_COMBAT_CORE_SAFETY).orElseThrow()),
+                    "Sealed exit gate must block walking out while boss is alive");
+
+                LivingEntity boss1 = (LivingEntity) overworld.getEntity(enc1.bossEntityId());
+                helper.assertTrue(boss1 != null && boss1.isAlive(), "Slot 0 guardian spawned alive");
+                if (enc1.usedModBoss()) {
+                    exposeWroughtnautBack(boss1, alpha.player);
+                }
+                boss1.hurt(alpha.player.damageSources().playerAttack(alpha.player), 6.0F);
+                float hpAfterHit = boss1.getHealth();
+
+                // Click inside-arena retreat lever via real NeoForge RightClickBlock event!
+                alpha.player.setPos(slot0Lever.getX() + 0.5D, slot0Lever.getY(), slot0Lever.getZ() + 1.0D);
+                BlockHitResult leverHit = new BlockHitResult(
+                    Vec3.atCenterOf(slot0Lever), Direction.SOUTH, slot0Lever, false);
+                PlayerInteractEvent.RightClickBlock retreatClick = new PlayerInteractEvent.RightClickBlock(
+                    alpha.player, net.minecraft.world.InteractionHand.MAIN_HAND, slot0Lever, leverHit);
+                NeoForge.EVENT_BUS.post(retreatClick);
+                helper.assertTrue(retreatClick.isCanceled(),
+                    "Clicking inside-arena retreat lever must be handled by PrologueRuntime");
+                helper.assertTrue(runtime.encounters().activeEncounter(alpha.player.getUUID()).isEmpty(),
+                    "Retreat must release active encounter slot");
+                helper.assertTrue(alpha.player.blockPosition().distManhattan(deckExpected) <= 2,
+                    "Retreat must return player to Stage 4 observation deck, got " + alpha.player.blockPosition());
+                StoryEncounterCheckpoint afterRetreat =
+                    alpha.progress().encounter(PrologueIds.ENCOUNTER_GATE_GUARDIAN).orElseThrow();
+                helper.assertValueEqual(afterRetreat.phase(), PrologueEncounterService.PHASE_PAUSED,
+                    "Retreat must save paused checkpoint");
+                helper.assertTrue(Math.abs(afterRetreat.health() - hpAfterHit) < 0.5D,
+                    "Retreat checkpoint must preserve boss HP");
+
+                // Re-enter via bell -> resumes at saved HP!
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_START_BELL);
+                runPendingTasksAndFlush(server);
+                PrologueEncounterService.ActiveEncounter enc2 =
+                    runtime.encounters().activeEncounter(alpha.player.getUUID()).orElseThrow();
+                LivingEntity boss2 = (LivingEntity) overworld.getEntity(enc2.bossEntityId());
+                helper.assertTrue(boss2 != null && Math.abs(boss2.getHealth() - hpAfterHit) < 0.5D,
+                    "Re-entering after retreat must resume boss at saved checkpoint HP");
+
+                // ---- Path 3: Player death -> checkpoint saved, no item compensation, respawn to Stage 4 deck ----
+                int itemsBeforeDeath = countAllItems(alpha.player);
+                NeoForge.EVENT_BUS.post(new LivingDeathEvent(alpha.player, alpha.player.damageSources().generic()));
+                helper.assertTrue(runtime.encounters().activeEncounter(alpha.player.getUUID()).isEmpty(),
+                    "Player death must discard transient boss and release slot");
+                helper.assertValueEqual(countAllItems(alpha.player), itemsBeforeDeath,
+                    "Death must grant zero extra compensation items");
+                StoryEncounterCheckpoint afterDeath =
+                    alpha.progress().encounter(PrologueIds.ENCOUNTER_GATE_GUARDIAN).orElseThrow();
+                helper.assertTrue(afterDeath.metadata().getBoolean(PrologueEncounterService.META_PENDING_DECK_RESPAWN),
+                    "Death during encounter must mark pending deck respawn");
+
+                // Simulate vanilla respawn at world spawn -> listener repositions cleanly to Stage 4 deck!
+                BlockPos worldSpawn = overworld.getSharedSpawnPos();
+                alpha.player.setPos(worldSpawn.getX() + 0.5D, worldSpawn.getY(), worldSpawn.getZ() + 0.5D);
+                NeoForge.EVENT_BUS.post(new PlayerEvent.PlayerRespawnEvent(alpha.player, false));
+                helper.assertTrue(alpha.player.blockPosition().distManhattan(deckExpected) <= 2,
+                    "Respawn after encounter death must reposition player to Stage 4 deck, got "
+                        + alpha.player.blockPosition());
+
+                // ---- Edge Case: Mid-fight disconnect & reconnect returns player safely to Stage 4 deck ----
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_START_BELL);
+                runPendingTasksAndFlush(server);
+                helper.assertTrue(PrologueSiteBuilder.isInsideArenaSlot(alpha.player.blockPosition(), slot0Origin),
+                    "Player is inside arena before simulated disconnect");
+                runtime.encounters().onPlayerLoggedOut(alpha.player);
+                helper.assertTrue(runtime.encounters().activeEncounter(alpha.player.getUUID()).isEmpty(),
+                    "Disconnect must pause encounter and release slot");
+                runtime.encounters().onPlayerLoggedIn(alpha.player, built);
+                helper.assertTrue(alpha.player.blockPosition().distManhattan(deckExpected) <= 2,
+                    "Reconnecting after mid-fight disconnect must return player to Stage 4 deck");
+
+                // ---- Path 4: Victory unlocks walkable exit gate (NO forced teleport) + Multiplayer Slot 1 isolation ----
+                interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_START_BELL);
+                interactAt(runtime, built, beta.player, PrologueFixtureRole.S4_COMBAT_START_BELL);
+                runPendingTasksAndFlush(server);
+
+                PrologueEncounterService.ActiveEncounter encAlpha =
+                    runtime.encounters().activeEncounter(alpha.player.getUUID()).orElseThrow();
+                PrologueEncounterService.ActiveEncounter encBeta =
+                    runtime.encounters().activeEncounter(beta.player.getUUID()).orElseThrow();
+                helper.assertTrue(encAlpha.slotIndex() != encBeta.slotIndex(),
+                    "Concurrent players must occupy distinct arena slots");
+                BlockPos slot1Origin = encBeta.slotOrigin();
+                BlockPos slot1Gate = PrologueSiteBuilder.arenaExitGateCenter(slot1Origin);
+                helper.assertTrue(overworld.getBlockState(slot1Gate).is(Blocks.IRON_BARS),
+                    "Slot 1 gate sealed while Beta fights");
+
+                LivingEntity bossAlpha = (LivingEntity) overworld.getEntity(encAlpha.bossEntityId());
+                helper.assertTrue(bossAlpha != null, "Alpha boss exists");
+                if (encAlpha.usedModBoss()) {
+                    exposeWroughtnautBack(bossAlpha, alpha.player);
+                }
+                bossAlpha.hurt(alpha.player.damageSources().playerAttack(alpha.player), 1000.0F);
+                runPendingTasksAndFlush(server);
+
+                // Alpha stays physically inside arena (zero forced teleport!), Slot 0 gate opens, Slot 1 stays sealed!
+                helper.assertTrue(PrologueSiteBuilder.isInsideArenaSlot(alpha.player.blockPosition(), slot0Origin),
+                    "Victory must NOT forcibly teleport player out of arena");
+                helper.assertTrue(overworld.getBlockState(slot0Gate).isAir(),
+                    "Victory must open Slot 0 north exit gate to AIR");
+                helper.assertTrue(overworld.getBlockState(slot1Gate).is(Blocks.IRON_BARS),
+                    "Alpha's victory must NOT open Beta's sealed Slot 1 gate");
+
+                // Real 3D BFS walkability verification: Arena 0 center -> Stage 4 deck -> Stage 5 radio & Stage 2 mine!
+                BlockPos safetyPos = built.posOf(PrologueFixtureRole.S4_COMBAT_CORE_SAFETY).orElseThrow();
+                BlockPos radioPos = built.posOf(PrologueFixtureRole.S5_RADIO_CORE_SLOT).orElseThrow();
+                BlockPos mineBoard = built.posOf(PrologueFixtureRole.S2_WORKBENCH_BOARD).orElseThrow();
+                helper.assertTrue(PrologueSiteBuilder.isWalkablyConnected(overworld, slot0Center, safetyPos),
+                    "Unlocked Arena 0 must be 3D-BFS walkable straight back to Stage 4 Core Safety");
+                helper.assertTrue(PrologueSiteBuilder.isWalkablyConnected(overworld, slot0Center, radioPos),
+                    "Unlocked Arena 0 must be 3D-BFS walkable all the way to Stage 5 surface radio");
+                helper.assertTrue(PrologueSiteBuilder.isWalkablyConnected(overworld, slot0Center, mineBoard),
+                    "Unlocked Arena 0 must be 3D-BFS walkable back to Stage 2 mineshaft");
+
+                // Beta defeats Slot 1 boss -> Slot 1 west-flank exit corridor is ALSO 3D-BFS walkable to Stage 4!
+                LivingEntity bossBeta = (LivingEntity) overworld.getEntity(encBeta.bossEntityId());
+                helper.assertTrue(bossBeta != null, "Beta boss exists");
+                if (encBeta.usedModBoss()) {
+                    exposeWroughtnautBack(bossBeta, beta.player);
+                }
+                bossBeta.hurt(beta.player.damageSources().playerAttack(beta.player), 1000.0F);
+                runPendingTasksAndFlush(server);
+                helper.assertTrue(overworld.getBlockState(slot1Gate).isAir(),
+                    "Beta victory must open Slot 1 north exit gate");
+                helper.assertTrue(PrologueSiteBuilder.isWalkablyConnected(
+                    overworld, slot1Origin.offset(8, 1, 8), safetyPos),
+                    "Unlocked Arena 1 must be 3D-BFS walkable via west flank corridor back to Stage 4 deck");
+            }
+        } finally {
+            PrologueRuntime.instance().encounters().clearAll();
+            sites.clear();
+            server.setDifficulty(difficultyBefore, true);
+            server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(spawningBefore, server);
+            world.deserializeNBT(server.registryAccess(), worldBefore);
+            world.setDirty();
+        }
+        helper.succeed();
+    }
+
+    private static void advancePlayerToStage4Ready(
+        PrologueRuntime runtime,
+        PrologueWorldSites built,
+        ServerPlayer player
+    ) {
+        StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+        for (net.minecraft.resources.ResourceLocation quest : List.of(
+            PrologueIds.QUEST_VERIFY_ROUTE,
+            PrologueIds.QUEST_OPEN_VAULT,
+            PrologueIds.QUEST_SEPARATE_PLAYBACK
+        )) {
+            if (progress.getQuestState(quest) == QuestState.LOCKED) {
+                progress.activate(quest);
+            }
+            if (progress.getQuestState(quest) == QuestState.ACTIVE) {
+                progress.complete(quest);
+            }
+        }
+        if (progress.getQuestState(PrologueIds.QUEST_RECOVER_CORE) == QuestState.LOCKED) {
+            progress.activate(PrologueIds.QUEST_RECOVER_CORE);
+        }
+        interactAt(runtime, built, player, PrologueFixtureRole.S4_COMBAT_OBSERVE);
+        interactAt(runtime, built, player, PrologueFixtureRole.S4_COMBAT_RETREAT);
+    }
+
+    private static int countAllItems(ServerPlayer player) {
+        int total = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            total += player.getInventory().getItem(i).getCount();
+        }
+        return total;
+    }
+
     private static PrologueContraptionService.InteractionOutcome interactAt(
         PrologueRuntime runtime,
         PrologueWorldSites sites,
@@ -764,7 +992,8 @@ public final class StoryPrologueGameTests {
         PrologueFixtureRole role
     ) {
         BlockPos pos = sites.posOf(role).orElseThrow();
-        player.setPos(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+        player.teleportTo(player.server.overworld(), pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D,
+            player.getYRot(), player.getXRot());
         return runtime.interactFixture(player, role);
     }
 

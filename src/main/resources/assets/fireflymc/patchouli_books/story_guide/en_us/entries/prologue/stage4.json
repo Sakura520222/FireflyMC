@@ -9,7 +9,7 @@
     {
       "type": "patchouli:text",
       "title": "Combat Route (Easy and up)",
-      "text": "Continue east from the gallery to the south observation deck.$(br2)Read the board first: frontal hits bounce off the guardian. Wait for its heavy axe slam to stick in the floor, then strike its back. On Normal, check the iron retreat door first; on Hard, power the cover crank too.$(br2)Ring the bell to enter your personal arena. After you win, release the safety lock and claim your Calibration Core from the copper pedestal."
+      "text": "Continue east from the gallery to the south observation deck.$(br2)Read the board first: frontal hits bounce off the guardian. Wait for its heavy axe slam to stick in the floor, then strike its back. On Normal, check the iron retreat door first; on Hard, power the cover crank too.$(br2)Ring the bell to enter your personal arena. Pull the north-wall retreat lever anytime to return to the deck with your checkpoint saved. Winning opens the north exit gate so you can walk straight back to the deck, release the safety lock, and claim your Calibration Core."
     },
     {
       "type": "patchouli:text",

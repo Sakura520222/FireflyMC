@@ -33,6 +33,7 @@ import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -53,9 +54,13 @@ public final class PrologueEncounterService {
     public static final String PHASE_PAUSED = "paused_combat";
     public static final String PHASE_DEFEATED = "defeated";
 
+    public static final String META_PENDING_DECK_RESPAWN = "pending_deck_respawn";
+    public static final String META_PENDING_DECK_RETURN = "pending_deck_return";
+
     private final PrologueContraptionService contraptions;
     private final Map<UUID, ActiveEncounter> activeByOwner = new HashMap<>();
     private final Map<Integer, UUID> slotOwners = new HashMap<>();
+    private final Set<UUID> pendingDeckRespawn = new HashSet<>();
 
     public PrologueEncounterService(PrologueContraptionService contraptions) {
         this.contraptions = Objects.requireNonNull(contraptions, "contraptions");
@@ -173,9 +178,12 @@ public final class PrologueEncounterService {
 
         int slotIndex = allocateSlot(player.getUUID());
         BlockPos slotOrigin = PrologueSiteBuilder.ensureArenaSlotBuilt(overworld, sites, slotIndex);
+        // Seal the north exit gate while combat is active; victory opens it for a walkable exit.
+        PrologueSiteBuilder.setArenaExitGateOpen(overworld, slotOrigin, false);
         boolean hardBaffles = diff.tier() == StoryDifficultyTier.HARD
             || diff.tier() == StoryDifficultyTier.HARDCORE;
         PrologueSiteBuilder.setArenaCoverBaffles(overworld, slotOrigin, hardBaffles);
+        pendingDeckRespawn.remove(player.getUUID());
 
         BlockPos bossSpawn = slotOrigin.offset(8, 1, 8);
         Optional<EntityType<?>> modBossType =
@@ -265,11 +273,37 @@ public final class PrologueEncounterService {
         return true;
     }
 
-    /** Handles retreat to safe observation deck; cleans live boss and preserves story progress. */
+    /** Returns true if {@code pos} is the inside-arena retreat switch for any built arena slot. */
+    public boolean isArenaRetreatSwitch(BlockPos pos, PrologueWorldSites sites) {
+        if (pos == null || sites == null || !sites.isInitialized()) {
+            return false;
+        }
+        for (BlockPos slotOrigin : sites.arenaSlots().values()) {
+            if (PrologueSiteBuilder.arenaRetreatLeverPos(slotOrigin).equals(pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Handles retreat to safe observation deck; checkpoints live boss HP, cleans boss, and preserves progress. */
     public void retreatPlayer(ServerPlayer player, PrologueWorldSites sites) {
         ActiveEncounter active = activeByOwner.get(player.getUUID());
         if (active != null) {
-            discardBoss(player.server.overworld(), active.bossEntityId());
+            ServerLevel overworld = player.server.overworld();
+            Entity raw = overworld.getEntity(active.bossEntityId());
+            if (raw instanceof LivingEntity boss && boss.isAlive()) {
+                StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+                progress.putEncounter(
+                    PrologueIds.ENCOUNTER_GATE_GUARDIAN,
+                    buildPausedCheckpoint(
+                        boss.getHealth(), boss.getMaxHealth(),
+                        active.effectiveHits(), active.usedModBoss())
+                );
+                boss.discard();
+            } else {
+                discardBoss(overworld, active.bossEntityId());
+            }
             releaseSlot(player.getUUID());
         }
         teleportPlayerToObservationDeck(player, sites);
@@ -326,17 +360,43 @@ public final class PrologueEncounterService {
     public void onLivingDeath(LivingDeathEvent event) {
         LivingEntity entity = event.getEntity();
 
-        // Case 1: Encounter player died -> recycle transient boss entity so they can retry cleanly.
+        // Case 1: Encounter player died -> save checkpoint (no item compensation, vanilla death intact),
+        // recycle boss, and queue respawn repositioning to Stage 4 observation deck.
         if (entity instanceof ServerPlayer deadPlayer) {
             ActiveEncounter active = activeByOwner.get(deadPlayer.getUUID());
             if (active != null) {
-                discardBoss(deadPlayer.server.overworld(), active.bossEntityId());
+                ServerLevel overworld = deadPlayer.server.overworld();
+                Entity raw = overworld.getEntity(active.bossEntityId());
+                StoryProgress progress = deadPlayer.getData(StoryAttachments.PROGRESS.get());
+                double hp = 1.0D;
+                double maxHp = 40.0D;
+                if (raw instanceof LivingEntity boss && boss.isAlive()) {
+                    hp = boss.getHealth();
+                    maxHp = boss.getMaxHealth();
+                    boss.discard();
+                } else {
+                    Optional<StoryEncounterCheckpoint> prior =
+                        progress.encounter(PrologueIds.ENCOUNTER_GATE_GUARDIAN);
+                    if (prior.isPresent() && prior.get().maxHealth() > 0.0D) {
+                        hp = prior.get().health();
+                        maxHp = prior.get().maxHealth();
+                    }
+                }
+                StoryEncounterCheckpoint paused = buildPausedCheckpoint(
+                    hp, maxHp, active.effectiveHits(), active.usedModBoss());
+                CompoundTag meta = paused.metadata();
+                meta.putBoolean(META_PENDING_DECK_RESPAWN, true);
+                progress.putEncounter(
+                    PrologueIds.ENCOUNTER_GATE_GUARDIAN,
+                    new StoryEncounterCheckpoint(PHASE_PAUSED, paused.health(), paused.maxHealth(), meta)
+                );
+                pendingDeckRespawn.add(deadPlayer.getUUID());
                 releaseSlot(deadPlayer.getUUID());
             }
             return;
         }
 
-        // Case 2: Story-owned encounter boss died -> credit ONLY the owning player!
+        // Case 2: Story-owned encounter boss died -> credit ONLY the owning player & unlock walkable exit!
         UUID ownerId = ownerOf(entity);
         if (ownerId == null) {
             return;
@@ -350,6 +410,8 @@ public final class PrologueEncounterService {
         if (server == null) {
             return;
         }
+        // Open this arena's north exit gate so the victorious player walks out back to Stage 4 deck!
+        PrologueSiteBuilder.setArenaExitGateOpen(server.overworld(), active.slotOrigin(), true);
         ServerPlayer owner = server.getPlayerList().getPlayer(ownerId);
         if (owner == null) {
             return;
@@ -373,6 +435,62 @@ public final class PrologueEncounterService {
         owner.sendSystemMessage(Component.translatable("story.fireflymc.prologue.s4.encounter_defeated")
             .withStyle(ChatFormatting.GREEN));
         StoryTriggers.fireCustomEvent(server, owner, PrologueIds.EVT_S4_DEFEAT_GUARDIAN, 1);
+    }
+
+    /** Repositions an encounter participant to Stage 4 observation deck upon respawn (without Hardcore interference). */
+    public void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event, PrologueWorldSites sites) {
+        if (event.isEndConquered() || !(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+        boolean markedInMemory = pendingDeckRespawn.remove(player.getUUID());
+        boolean markedInProgress = progress.encounter(PrologueIds.ENCOUNTER_GATE_GUARDIAN)
+            .map(cp -> cp.metadata().getBoolean(META_PENDING_DECK_RESPAWN))
+            .orElse(false);
+        if (!markedInMemory && !markedInProgress) {
+            return;
+        }
+        clearEncounterPendingFlags(progress);
+        if (player.isSpectator()) {
+            // Respect Hardcore spectator mode without forcing a teleport.
+            return;
+        }
+        teleportPlayerToObservationDeck(player, sites);
+        player.sendSystemMessage(Component.translatable("story.fireflymc.prologue.s4.encounter_death_respawn")
+            .withStyle(ChatFormatting.AQUA));
+    }
+
+    /** Returns a player who disconnected mid-encounter safely to the Stage 4 observation deck on login. */
+    public void onPlayerLoggedIn(ServerPlayer player, PrologueWorldSites sites) {
+        if (player == null || sites == null || !sites.isInitialized()) {
+            return;
+        }
+        StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+        boolean pendingReturn = progress.encounter(PrologueIds.ENCOUNTER_GATE_GUARDIAN)
+            .map(cp -> cp.metadata().getBoolean(META_PENDING_DECK_RETURN))
+            .orElse(false);
+        boolean trappedInsideSlot = false;
+        if (!pendingReturn && activeByOwner.get(player.getUUID()) == null && player.isAlive() && !player.isSpectator()) {
+            BlockPos pos = player.blockPosition();
+            for (BlockPos slotOrigin : sites.arenaSlots().values()) {
+                if (PrologueSiteBuilder.isInsideArenaSlot(pos, slotOrigin)) {
+                    BlockPos gateCenter = PrologueSiteBuilder.arenaExitGateCenter(slotOrigin);
+                    if (!player.server.overworld().getBlockState(gateCenter).isAir()) {
+                        trappedInsideSlot = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!pendingReturn && !trappedInsideSlot) {
+            return;
+        }
+        clearEncounterPendingFlags(progress);
+        if (player.isAlive() && !player.isSpectator()) {
+            teleportPlayerToObservationDeck(player, sites);
+            player.sendSystemMessage(Component.translatable("story.fireflymc.prologue.s4.encounter_relogin_return")
+                .withStyle(ChatFormatting.AQUA));
+        }
     }
 
     public void onLivingDrops(LivingDropsEvent event) {
@@ -447,11 +565,14 @@ public final class PrologueEncounterService {
         Entity raw = overworld.getEntity(active.bossEntityId());
         if (raw instanceof LivingEntity boss && boss.isAlive()) {
             StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+            StoryEncounterCheckpoint paused = buildPausedCheckpoint(
+                boss.getHealth(), boss.getMaxHealth(),
+                active.effectiveHits(), active.usedModBoss());
+            CompoundTag meta = paused.metadata();
+            meta.putBoolean(META_PENDING_DECK_RETURN, true);
             progress.putEncounter(
                 PrologueIds.ENCOUNTER_GATE_GUARDIAN,
-                buildPausedCheckpoint(
-                    boss.getHealth(), boss.getMaxHealth(),
-                    active.effectiveHits(), active.usedModBoss())
+                new StoryEncounterCheckpoint(PHASE_PAUSED, paused.health(), paused.maxHealth(), meta)
             );
             boss.discard();
         }
@@ -461,6 +582,21 @@ public final class PrologueEncounterService {
     public void clearAll() {
         activeByOwner.clear();
         slotOwners.clear();
+        pendingDeckRespawn.clear();
+    }
+
+    private static void clearEncounterPendingFlags(StoryProgress progress) {
+        progress.encounter(PrologueIds.ENCOUNTER_GATE_GUARDIAN).ifPresent(cp -> {
+            CompoundTag meta = cp.metadata();
+            if (meta.getBoolean(META_PENDING_DECK_RESPAWN) || meta.getBoolean(META_PENDING_DECK_RETURN)) {
+                meta.remove(META_PENDING_DECK_RESPAWN);
+                meta.remove(META_PENDING_DECK_RETURN);
+                progress.putEncounter(
+                    PrologueIds.ENCOUNTER_GATE_GUARDIAN,
+                    new StoryEncounterCheckpoint(cp.phase(), cp.health(), cp.maxHealth(), meta)
+                );
+            }
+        });
     }
 
     @Nullable

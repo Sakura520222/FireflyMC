@@ -26,11 +26,13 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.entity.SignText;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -708,21 +710,69 @@ public final class PrologueSiteBuilder {
                 || !state.getCollisionShape(level, pos).isEmpty());
     }
 
-    /** Allocates or retrieves a reusable controlled Stage 4 Gatehouse arena slot. */
+    public static final BlockPos ARENA_RETREAT_LEVER_OFFSET = new BlockPos(4, 1, 1);
+    public static final BlockPos ARENA_EXIT_GATE_CENTER_OFFSET = new BlockPos(7, 1, 0);
+
+    public static BlockPos arenaRetreatLeverPos(BlockPos slotOrigin) {
+        return slotOrigin.offset(ARENA_RETREAT_LEVER_OFFSET);
+    }
+
+    public static BlockPos arenaExitGateCenter(BlockPos slotOrigin) {
+        return slotOrigin.offset(ARENA_EXIT_GATE_CENTER_OFFSET);
+    }
+
+    public static boolean isInsideArenaSlot(BlockPos pos, BlockPos slotOrigin) {
+        int dx = pos.getX() - slotOrigin.getX();
+        int dy = pos.getY() - slotOrigin.getY();
+        int dz = pos.getZ() - slotOrigin.getZ();
+        return dx >= 1 && dx <= 15 && dy >= 1 && dy <= 7 && dz >= 1 && dz <= 15;
+    }
+
+    /** Opens (AIR) or seals (IRON_BARS) an arena slot's physical north exit gate back to Stage 4. */
+    public static void setArenaExitGateOpen(ServerLevel level, BlockPos slotOrigin, boolean open) {
+        BlockState gateState = open
+            ? Blocks.AIR.defaultBlockState()
+            : Blocks.IRON_BARS.defaultBlockState();
+        for (int dx = 6; dx <= 8; dx++) {
+            for (int dy = 1; dy <= 3; dy++) {
+                BlockPos gatePos = slotOrigin.offset(dx, dy, 0);
+                if (level.isLoaded(gatePos)) {
+                    level.setBlock(gatePos, gateState, Block.UPDATE_ALL);
+                }
+            }
+        }
+    }
+
+    /** Allocates or retrieves a reusable controlled Stage 4 Gatehouse arena slot (auto-upgrading legacy boxes). */
     public static BlockPos ensureArenaSlotBuilt(
         ServerLevel level,
         PrologueWorldSites sites,
         int slotIndex
     ) {
-        Optional<BlockPos> existing = sites.arenaSlot(slotIndex);
-        if (existing.isPresent()) {
-            return existing.get();
-        }
         BlockPos base = sites.stage4Origin()
             .orElseGet(() -> new BlockPos(0, Math.max(level.getMinBuildHeight() + 20, 36), 0));
+        Optional<BlockPos> existing = sites.arenaSlot(slotIndex);
+        if (existing.isPresent()) {
+            BlockPos slotOrigin = existing.get();
+            BlockPos retreatPos = arenaRetreatLeverPos(slotOrigin);
+            BlockPos stage4Door = base.offset(7, 1, 10);
+            level.getChunk(SectionPos.blockToSectionCoord(retreatPos.getX()),
+                SectionPos.blockToSectionCoord(retreatPos.getZ()));
+            level.getChunk(SectionPos.blockToSectionCoord(stage4Door.getX()),
+                SectionPos.blockToSectionCoord(stage4Door.getZ()));
+            boolean hasRetreatLever = level.getBlockState(retreatPos).is(Blocks.LEVER);
+            boolean hasStage4Door = level.getBlockState(stage4Door).isAir();
+            if (hasRetreatLever && hasStage4Door) {
+                return slotOrigin;
+            }
+            LOGGER.info("[Prologue] Upgrading legacy Stage 4 arena slot #{} at {} with retreat switch & walkable exit corridor",
+                slotIndex, slotOrigin.toShortString());
+            buildGatehouseArenaSlot(level, sites, base, slotIndex, slotOrigin);
+            return slotOrigin;
+        }
         // Space slots 28 blocks apart along +Z so concurrent encounters never overlap.
         BlockPos slotOrigin = base.offset(0, 0, 26 + slotIndex * 28);
-        buildGatehouseArenaSlot(level, sites, slotOrigin);
+        buildGatehouseArenaSlot(level, sites, base, slotIndex, slotOrigin);
         sites.registerArenaSlot(slotIndex, slotOrigin);
         return slotOrigin;
     }
@@ -1332,14 +1382,213 @@ public final class PrologueSiteBuilder {
     private static void buildGatehouseArenaSlot(
         ServerLevel level,
         PrologueWorldSites sites,
+        BlockPos stage4Origin,
+        int slotIndex,
         BlockPos origin
     ) {
+        // Silently clear any pre-existing levers/signs/lanterns before rebuilding walls so neighbor
+        // updates never pop items onto the arena floor.
+        for (int dx = 1; dx <= 15; dx++) {
+            for (int dy = 1; dy <= 7; dy++) {
+                for (int dz = 1; dz <= 15; dz++) {
+                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(),
+                        Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                }
+            }
+        }
         // 17x9x17 stone-brick controlled arena with perimeter lighting
         buildHollowRoom(level, sites, origin, 17, 9, 17, Blocks.DEEPSLATE_BRICKS.defaultBlockState());
         setSiteBlock(level, sites, origin.offset(2, 5, 2), Blocks.LANTERN.defaultBlockState());
         setSiteBlock(level, sites, origin.offset(14, 5, 2), Blocks.LANTERN.defaultBlockState());
         setSiteBlock(level, sites, origin.offset(2, 5, 14), Blocks.LANTERN.defaultBlockState());
         setSiteBlock(level, sites, origin.offset(14, 5, 14), Blocks.LANTERN.defaultBlockState());
+
+        // Inside-arena retreat switch on north wall near player spawn (always reachable on all difficulties)
+        BlockPos retreatPos = arenaRetreatLeverPos(origin);
+        BlockState retreatLever = Blocks.LEVER.defaultBlockState()
+            .setValue(LeverBlock.FACE, AttachFace.WALL)
+            .setValue(LeverBlock.FACING, Direction.SOUTH);
+        setSiteBlock(level, sites, retreatPos, retreatLever);
+        sites.protectBlock(retreatPos);
+        setSiteBlock(level, sites, origin.offset(4, 2, 0), Blocks.SHROOMLIGHT.defaultBlockState());
+        placeSymbolicSign(level, sites, origin.offset(3, 1, 1), "[N] ↩ IV", "⚔ → ↩", "", "");
+
+        // Symbolic victory exit sign + flush wall light beside the north exit gate (x=6..8, z=0)
+        setSiteBlock(level, sites, origin.offset(10, 2, 0), Blocks.SHROOMLIGHT.defaultBlockState());
+        placeSymbolicSign(level, sites, origin.offset(10, 1, 1), "[N] ↑ IV", "★ → V", "", "");
+
+        // Physical lit return corridor connecting this arena slot back to Stage 4 observation deck
+        buildArenaReturnCorridor(level, sites, stage4Origin, slotIndex, origin);
+
+        // Seal north exit gate with iron bars initially; victory unlocks it to AIR without teleporting.
+        for (int dx = 6; dx <= 8; dx++) {
+            for (int dy = 1; dy <= 3; dy++) {
+                sites.unprotectBlock(origin.offset(dx, dy, 0));
+            }
+        }
+        setArenaExitGateOpen(level, origin, false);
+    }
+
+    /**
+     * Carves an enclosed, lit, 3D-BFS-walkable return corridor from an arena slot's north exit gate
+     * directly to Stage 4's observation deck south doorway ({@code stage4Origin + (7,1,10)}).
+     * Slot 0 runs straight north; slots >= 1 route via an isolated west flank corridor ({@code x=-3})
+     * so concurrent arenas never intersect.
+     */
+    private static void buildArenaReturnCorridor(
+        ServerLevel level,
+        PrologueWorldSites sites,
+        BlockPos stage4Origin,
+        int slotIndex,
+        BlockPos slotOrigin
+    ) {
+        int floorY = stage4Origin.getY();
+        int gateCenterX = stage4Origin.getX() + 7;
+        int stage4SouthZ = stage4Origin.getZ() + 10;
+
+        if (slotIndex == 0) {
+            int zStart = stage4SouthZ + 1;
+            int zEnd = slotOrigin.getZ() - 1;
+            buildCorridorShellZ(level, sites, gateCenterX, floorY, zStart, zEnd);
+            carveCorridorAirZ(level, sites, gateCenterX, floorY, zStart, zEnd);
+        } else {
+            int trunkEndZ = stage4SouthZ + 8; // z = stage4 + 18, stops safely north of slot 0 (z = +26)
+            int junctionZ = stage4SouthZ + 6; // z = stage4 + 16
+            int flankX = stage4Origin.getX() - 3; // west of all arena x=0..16 footprints
+            int turnZ = slotOrigin.getZ() - 2; // inside the 11-block gap north of this slot
+
+            // Pass 1: enclosing walls/floor/ceiling for all segments
+            buildCorridorShellZ(level, sites, gateCenterX, floorY, stage4SouthZ + 1, trunkEndZ);
+            buildCorridorShellX(level, sites, junctionZ, floorY, flankX, gateCenterX);
+            buildCorridorShellZ(level, sites, flankX, floorY, junctionZ, turnZ);
+            buildCorridorShellX(level, sites, turnZ, floorY, flankX, gateCenterX);
+            buildCorridorShellZ(level, sites, gateCenterX, floorY, turnZ, slotOrigin.getZ() - 1);
+
+            // Pass 2: carve clear 3x3 interior air so junctions never block each other
+            carveCorridorAirZ(level, sites, gateCenterX, floorY, stage4SouthZ + 1, trunkEndZ);
+            carveCorridorAirX(level, sites, junctionZ, floorY, flankX, gateCenterX);
+            carveCorridorAirZ(level, sites, flankX, floorY, junctionZ, turnZ);
+            carveCorridorAirX(level, sites, turnZ, floorY, flankX, gateCenterX);
+            carveCorridorAirZ(level, sites, gateCenterX, floorY, turnZ, slotOrigin.getZ() - 1);
+        }
+
+        // Open clean 1x3 arch in Stage 4 south wall at (7, 1..3, 10) between cover crank (6,1,9) and bell (8,1,9)
+        setSiteBlock(level, sites, new BlockPos(gateCenterX, floorY, stage4SouthZ),
+            Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+        for (int dy = 1; dy <= 3; dy++) {
+            BlockPos archPos = new BlockPos(gateCenterX, floorY + dy, stage4SouthZ);
+            sites.unprotectBlock(archPos);
+            level.setBlock(archPos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+        }
+        // Keep the floor tile directly inside Stage 4 at (7, 0, 9) solid and air above clear
+        setSiteBlock(level, sites, new BlockPos(gateCenterX, floorY, stage4SouthZ - 1),
+            Blocks.STONE_BRICKS.defaultBlockState());
+    }
+
+    private static void buildCorridorShellZ(
+        ServerLevel level,
+        PrologueWorldSites sites,
+        int centerX,
+        int floorY,
+        int zStart,
+        int zEnd
+    ) {
+        int minZ = Math.min(zStart, zEnd);
+        int maxZ = Math.max(zStart, zEnd);
+        for (int z = minZ; z <= maxZ; z++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                setSiteBlock(level, sites, new BlockPos(centerX + dx, floorY, z),
+                    Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+                setSiteBlock(level, sites, new BlockPos(centerX + dx, floorY + 4, z),
+                    Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+                if (Math.abs(dx) == 2) {
+                    for (int dy = 1; dy <= 3; dy++) {
+                        setSiteBlock(level, sites, new BlockPos(centerX + dx, floorY + dy, z),
+                            Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+                    }
+                }
+            }
+            if ((z - minZ) % 5 == 2) {
+                setSiteBlock(level, sites, new BlockPos(centerX - 2, floorY + 2, z),
+                    Blocks.SHROOMLIGHT.defaultBlockState());
+                setSiteBlock(level, sites, new BlockPos(centerX + 2, floorY + 2, z),
+                    Blocks.SHROOMLIGHT.defaultBlockState());
+            }
+        }
+    }
+
+    private static void carveCorridorAirZ(
+        ServerLevel level,
+        PrologueWorldSites sites,
+        int centerX,
+        int floorY,
+        int zStart,
+        int zEnd
+    ) {
+        int minZ = Math.min(zStart, zEnd);
+        int maxZ = Math.max(zStart, zEnd);
+        for (int z = minZ; z <= maxZ; z++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = 1; dy <= 3; dy++) {
+                    BlockPos pos = new BlockPos(centerX + dx, floorY + dy, z);
+                    sites.unprotectBlock(pos);
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                }
+            }
+        }
+    }
+
+    private static void buildCorridorShellX(
+        ServerLevel level,
+        PrologueWorldSites sites,
+        int centerZ,
+        int floorY,
+        int xStart,
+        int xEnd
+    ) {
+        int minX = Math.min(xStart, xEnd);
+        int maxX = Math.max(xStart, xEnd);
+        for (int x = minX; x <= maxX; x++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                setSiteBlock(level, sites, new BlockPos(x, floorY, centerZ + dz),
+                    Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+                setSiteBlock(level, sites, new BlockPos(x, floorY + 4, centerZ + dz),
+                    Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+                if (Math.abs(dz) == 2) {
+                    for (int dy = 1; dy <= 3; dy++) {
+                        setSiteBlock(level, sites, new BlockPos(x, floorY + dy, centerZ + dz),
+                            Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+                    }
+                }
+            }
+            if ((x - minX) % 5 == 2) {
+                setSiteBlock(level, sites, new BlockPos(x, floorY + 2, centerZ - 2),
+                    Blocks.SHROOMLIGHT.defaultBlockState());
+                setSiteBlock(level, sites, new BlockPos(x, floorY + 2, centerZ + 2),
+                    Blocks.SHROOMLIGHT.defaultBlockState());
+            }
+        }
+    }
+
+    private static void carveCorridorAirX(
+        ServerLevel level,
+        PrologueWorldSites sites,
+        int centerZ,
+        int floorY,
+        int xStart,
+        int xEnd
+    ) {
+        int minX = Math.min(xStart, xEnd);
+        int maxX = Math.max(xStart, xEnd);
+        for (int x = minX; x <= maxX; x++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dy = 1; dy <= 3; dy++) {
+                    BlockPos pos = new BlockPos(x, floorY + dy, centerZ + dz);
+                    sites.unprotectBlock(pos);
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                }
+            }
+        }
     }
 
     // ---- Stage 5: Minehead Old Radio ----

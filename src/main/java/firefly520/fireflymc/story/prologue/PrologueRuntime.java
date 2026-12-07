@@ -73,6 +73,8 @@ public final class PrologueRuntime {
         NeoForge.EVENT_BUS.addListener(INSTANCE::onLivingDeath);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onLivingDrops);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onDifficultyChange);
+        NeoForge.EVENT_BUS.addListener(INSTANCE::onPlayerRespawn);
+        NeoForge.EVENT_BUS.addListener(INSTANCE::onPlayerLoggedIn);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onServerTick);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onServerStopping);
@@ -174,6 +176,13 @@ public final class PrologueRuntime {
         if (!sites.isInitialized()) {
             return;
         }
+        if (encounters.isArenaRetreatSwitch(event.getPos(), sites)
+            && isWithinInteractRange(player, event.getPos())) {
+            encounters.retreatPlayer(player, sites);
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            return;
+        }
         Optional<PrologueFixtureRole> role = sites.roleAt(event.getPos());
         if (role.isEmpty()) {
             return;
@@ -230,6 +239,20 @@ public final class PrologueRuntime {
     private void onDifficultyChange(StoryDifficultyChangeEvent event) {
         PrologueWorldSites sites = PrologueWorldSites.get(event.getServer());
         encounters.onDifficultyChange(event, sites);
+    }
+
+    private void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            PrologueWorldSites sites = PrologueWorldSites.get(player.server);
+            encounters.onPlayerRespawn(event, sites);
+        }
+    }
+
+    private void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            PrologueWorldSites sites = PrologueWorldSites.get(player.server);
+            encounters.onPlayerLoggedIn(player, sites);
+        }
     }
 
     private void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {

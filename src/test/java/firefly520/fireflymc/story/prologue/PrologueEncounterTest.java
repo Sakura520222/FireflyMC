@@ -118,4 +118,17 @@ class PrologueEncounterTest {
             new StoryEncounterCheckpoint("active", 0, 0, meta));
         assertTrue(contraptions.canStartCombatEncounter(progress, hard));
     }
+
+    @Test
+    void arenaSlotGeometryPositionsRetreatSwitchAndBoundsCleanly() {
+        net.minecraft.core.BlockPos slotOrigin = new net.minecraft.core.BlockPos(100, 40, 200);
+        net.minecraft.core.BlockPos leverPos = PrologueSiteBuilder.arenaRetreatLeverPos(slotOrigin);
+        net.minecraft.core.BlockPos gateCenter = PrologueSiteBuilder.arenaExitGateCenter(slotOrigin);
+
+        assertEquals(new net.minecraft.core.BlockPos(104, 41, 201), leverPos);
+        assertEquals(new net.minecraft.core.BlockPos(107, 41, 200), gateCenter);
+        assertTrue(PrologueSiteBuilder.isInsideArenaSlot(new net.minecraft.core.BlockPos(108, 41, 208), slotOrigin));
+        assertFalse(PrologueSiteBuilder.isInsideArenaSlot(gateCenter, slotOrigin),
+            "North gate block on wall z=0 is outside arena interior");
+    }
 }
