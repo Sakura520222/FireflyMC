@@ -6,7 +6,7 @@ import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import firefly520.fireflymc.FireflyMCMod;
-import java.lang.reflect.Method;
+import java.lang.invoke.MethodType;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -226,12 +226,9 @@ public final class Chapter1YsmRegistry {
     private static Optional<Boolean> invokeYsmIsAvailable() {
         try {
             Class<?> mainClass = Class.forName(YSM_MAIN_CLASS);
-            Method isAvailable = mainClass.getMethod("isAvailable");
-            Object result = isAvailable.invoke(null);
-            if (result instanceof Boolean bool) {
-                return Optional.of(bool);
-            }
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException exception) {
+            return ServerSafeMemberAccess.invokeStatic(
+                mainClass, "isAvailable", MethodType.methodType(boolean.class), Boolean.class);
+        } catch (ClassNotFoundException | LinkageError | RuntimeException exception) {
             FireflyMCMod.LOGGER.debug(
                 "[Chapter1] Unable to query {}.isAvailable(): {}",
                 YSM_MAIN_CLASS, exception.getMessage());
@@ -242,18 +239,18 @@ public final class Chapter1YsmRegistry {
     private static Optional<Set<String>> readYsm265ServerModelMap() {
         try {
             Class<?> managerClass = Class.forName(YSM_265_SERVER_MANAGER_CLASS);
-            Method getModels = managerClass.getMethod(YSM_265_SERVER_MODELS_METHOD);
-            Object rawMap = getModels.invoke(null);
-            if (rawMap instanceof Map<?, ?> map) {
+            Optional<Map> rawMapOpt = ServerSafeMemberAccess.invokeStatic(
+                managerClass, YSM_265_SERVER_MODELS_METHOD, MethodType.methodType(Map.class), Map.class);
+            if (rawMapOpt.isPresent()) {
                 Set<String> keys = new LinkedHashSet<>();
-                for (Object key : map.keySet()) {
+                for (Object key : rawMapOpt.get().keySet()) {
                     if (key instanceof String str && !str.isBlank()) {
                         keys.add(str);
                     }
                 }
                 return Optional.of(keys);
             }
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException exception) {
+        } catch (ClassNotFoundException | LinkageError | RuntimeException exception) {
             FireflyMCMod.LOGGER.debug(
                 "[Chapter1] YSM 2.6.5 direct server model map unavailable ({}); will try Brigadier suggestions",
                 exception.getMessage());

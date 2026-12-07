@@ -31,6 +31,14 @@ public final class ServerSafeMemberAccess {
             }
         };
 
+    private static final ClassValue<ConcurrentMap<MethodKey, Optional<MethodHandle>>> STATIC_CACHE =
+        new ClassValue<>() {
+            @Override
+            protected ConcurrentMap<MethodKey, Optional<MethodHandle>> computeValue(Class<?> type) {
+                return new ConcurrentHashMap<>();
+            }
+        };
+
     private static final ClassValue<ConcurrentMap<FieldKey, Optional<MethodHandle>>> GETTER_CACHE =
         new ClassValue<>() {
             @Override
@@ -110,6 +118,59 @@ public final class ServerSafeMemberAccess {
         }
         Object result = invokeHandle(handle.get(), target, fieldName);
         return result instanceof Boolean value ? Optional.of(value) : Optional.empty();
+    }
+
+    /**
+     * Invokes a public static method returning a value on {@code targetClass}, resolving only the
+     * exact {@code (methodName, methodType)} descriptor via {@link MethodHandles#publicLookup()}.
+     */
+    public static <T> Optional<T> invokeStatic(
+        Class<?> targetClass,
+        String methodName,
+        MethodType methodType,
+        Class<T> expectedType,
+        Object... args
+    ) {
+        Objects.requireNonNull(targetClass, "targetClass");
+        Objects.requireNonNull(methodName, "methodName");
+        Objects.requireNonNull(methodType, "methodType");
+        Objects.requireNonNull(expectedType, "expectedType");
+        Optional<MethodHandle> handle = findStatic(targetClass, methodName, methodType);
+        if (handle.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            Object result = handle.get().invokeWithArguments(args);
+            if (result == null) {
+                return Optional.empty();
+            }
+            return Optional.of(expectedType.cast(result));
+        } catch (Throwable failure) {
+            if (failure instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException(
+                "Failed invoking static " + targetClass.getName() + "." + methodName, failure);
+        }
+    }
+
+    static Optional<MethodHandle> findStatic(
+        Class<?> targetClass,
+        String methodName,
+        MethodType methodType
+    ) {
+        assertServerSafeType(methodType.returnType());
+        for (Class<?> param : methodType.parameterArray()) {
+            assertServerSafeType(param);
+        }
+        MethodKey key = new MethodKey(methodName, methodType);
+        return STATIC_CACHE.get(targetClass).computeIfAbsent(key, ignored -> {
+            try {
+                return Optional.of(PUBLIC_LOOKUP.findStatic(targetClass, methodName, methodType));
+            } catch (NoSuchMethodException | IllegalAccessException unavailable) {
+                return Optional.empty();
+            }
+        });
     }
 
     static Optional<MethodHandle> findVirtual(
