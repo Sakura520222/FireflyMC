@@ -96,8 +96,12 @@ public final class Chapter1Ids {
     public static final ResourceLocation MOD_TLM_MAID =
         ResourceLocation.parse("touhou_little_maid:maid");
 
-    // YSM Spring Missive model defaults (can be updated if runtime YSM loader normalizes differently)
+    // Yes Steve Model (soft dependency; mod ID and Spring Missive bundled model defaults)
+    public static final String MOD_ID_YSM = "yes_steve_model";
     public static final String YSM_FIREFLY_MODEL_ID = "流萤-春日手信v1.0";
+    public static final String YSM_FIREFLY_MODEL_FILE = YSM_FIREFLY_MODEL_ID + ".ysm";
+    public static final String YSM_FIREFLY_RESOURCE_PATH =
+        "/assets/fireflymc/ysm/" + YSM_FIREFLY_MODEL_FILE;
     public static final String YSM_FIREFLY_TEXTURE = "default";
 
     private static ResourceLocation id(String path) {

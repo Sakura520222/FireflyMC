@@ -31,8 +31,10 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Server-side NeoForge event bridge for Chapter 1 ("An Echo Answered" / 《微光有回应》).
@@ -51,6 +53,8 @@ public final class Chapter1Runtime {
     private final Chapter1DialogueService dialogue = new Chapter1DialogueService();
     private final Chapter1RelayService relay = new Chapter1RelayService();
     private final Set<UUID> announcedStationPlayers = new HashSet<>();
+    @Nullable
+    private Chapter1YsmModelExtractor.ExtractionResult lastYsmExtraction;
 
     private Chapter1Runtime() {}
 
@@ -70,6 +74,7 @@ public final class Chapter1Runtime {
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, INSTANCE::onLivingIncomingDamage);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onRightClickBlock);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onPlayerLoggedOut);
+        NeoForge.EVENT_BUS.addListener(INSTANCE::onServerStarted);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onServerTick);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onServerStopping);
     }
@@ -84,6 +89,17 @@ public final class Chapter1Runtime {
 
     public Chapter1RelayService relay() {
         return relay;
+    }
+
+    public Optional<Chapter1YsmModelExtractor.ExtractionResult> lastYsmExtraction() {
+        return Optional.ofNullable(lastYsmExtraction);
+    }
+
+    public Chapter1YsmModelExtractor.ExtractionResult extractYsmModel(MinecraftServer server) {
+        Chapter1YsmModelExtractor.ExtractionResult result =
+            Chapter1YsmModelExtractor.extractOnServerStart(server);
+        lastYsmExtraction = result;
+        return result;
     }
 
     /** Ensures Chapter 1's Lowland Relay Station and shared Firefly NPC are bound in the Overworld. */
@@ -287,11 +303,16 @@ public final class Chapter1Runtime {
         });
     }
 
+    private void onServerStarted(ServerStartedEvent event) {
+        extractYsmModel(event.getServer());
+    }
+
     private void onServerStopping(ServerStoppingEvent event) {
         dialogue.clearAll();
         relay.clearAllLeases();
         fireflyNpc.clearRuntimeState();
         announcedStationPlayers.clear();
+        lastYsmExtraction = null;
     }
 
     private Chapter1DialogueService.DialoguePort createDialoguePort(

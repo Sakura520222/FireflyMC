@@ -176,6 +176,8 @@
   "fireflymc.gui.music.queue_more": "%s more",
   "fireflymc.config.server.story_enabled": "Enable Story Engine",
   "fireflymc.config.server.story_enabled.tooltip": "Advance story quests; datapacks still load while disabled, and progress is reconciled when re-enabled",
+  "fireflymc.config.server.chapter1_auto_extract_ysm_model": "Auto-extract Chapter 1 Firefly YSM Model",
+  "fireflymc.config.server.chapter1_auto_extract_ysm_model.tooltip": "Automatically extract the bundled Firefly Spring Missive .ysm model into config/yes_steve_model/custom/ on server start when missing or changed",
   "fireflymc.rules.password_required": "Complete password verification before confirming the server rules.",
   "story.fireflymc.prologue.title": "Prologue · A Light Still Burning",
   "story.fireflymc.prologue.subtitle": "Follow the echo. Gather what was lost.",

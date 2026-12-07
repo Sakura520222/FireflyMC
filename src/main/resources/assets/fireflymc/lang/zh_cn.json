@@ -176,6 +176,8 @@
   "fireflymc.gui.music.queue_more": "还有 %s 首",
   "fireflymc.config.server.story_enabled": "启用剧情系统",
   "fireflymc.config.server.story_enabled.tooltip": "推进剧情任务；关闭后仍加载数据包，重新启用时自动检查当前进度",
+  "fireflymc.config.server.chapter1_auto_extract_ysm_model": "自动释放第一章流萤 YSM 模型",
+  "fireflymc.config.server.chapter1_auto_extract_ysm_model.tooltip": "服务端启动时自动将内置流萤春日手信 .ysm 模型释放到 config/yes_steve_model/custom/（内容一致时跳过）",
   "fireflymc.rules.password_required": "请先完成密码验证，再确认服务器准则。",
   "story.fireflymc.prologue.title": "序章 · 微光未熄",
   "story.fireflymc.prologue.subtitle": "循着回声，拾起遗落的记忆",

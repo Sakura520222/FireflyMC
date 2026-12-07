@@ -24,6 +24,7 @@ public class ServerConfig {
         public final ModConfigSpec.IntValue itemCleanupWarningSeconds;
         public final ModConfigSpec.IntValue itemCleanupCountdownSeconds;
         public final ModConfigSpec.BooleanValue storyEnabled;
+        public final ModConfigSpec.BooleanValue chapter1AutoExtractYsmModel;
         public final ModConfigSpec.ConfigValue<String> chapter1FireflyYsmModelId;
         public final ModConfigSpec.ConfigValue<String> chapter1FireflyYsmTexture;
 
@@ -75,6 +76,11 @@ public class ServerConfig {
                     .comment("是否启用剧情引擎（关闭时不阻止定义加载，重新启用后自动调和进度）")
                     .translation("fireflymc.config.server.story_enabled")
                     .define("storyEnabled", true);
+
+            chapter1AutoExtractYsmModel = builder
+                    .comment("是否在服务端启动时自动将内置的流萤春日手信 YSM 模型释放到 config/yes_steve_model/custom/ 目录")
+                    .translation("fireflymc.config.server.chapter1_auto_extract_ysm_model")
+                    .define("chapter1AutoExtractYsmModel", true);
 
             chapter1FireflyYsmModelId = builder
                     .comment("第一章流萤 NPC 使用的 YSM 模型 ID（默认对应春日手信原包 流萤-春日手信v1.0.ysm）")
