@@ -36,6 +36,12 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 public final class Chapter1SiteBuilder {
     private static final int WATCHTOWER_SEARCH_CHUNK_RADIUS = 24;
     private static final int HIGH_TERMINAL_ELEVATION = 7;
+    private static final String CACHE_BOARD_TITLE = "RLY-04 Cache Log";
+    private static final String CACHE_BOARD_AUTHOR = "Relay Archive";
+    private static final List<String> CACHE_BOARD_PAGES = List.of(
+        "RLY-04 Cache Sequence:\n[OLD #0041] Two-hop relayed tail.\nTimestamp predates outage.\nOrigin: UNKNOWN.",
+        "Maintenance Note:\nVerify Low & High terminals under remote cutoff before routing the sole power bus."
+    );
 
     private Chapter1SiteBuilder() {}
 
@@ -98,6 +104,9 @@ public final class Chapter1SiteBuilder {
             }
             if (level.getBlockState(pos).isAir()) {
                 level.setBlock(pos, defaultStateFor(entry.getKey()), Block.UPDATE_ALL);
+                if (entry.getKey() == Chapter1FixtureRole.S2_CACHE_BOARD) {
+                    populateStationCacheBoard(level, pos);
+                }
             }
         }
     }
@@ -144,16 +153,7 @@ public final class Chapter1SiteBuilder {
         BlockPos cacheBoardPos = origin.offset(3, 1, 5);
         placeFixture(level, sites, Chapter1FixtureRole.S2_CACHE_BOARD, cacheBoardPos,
             Chapter1Blocks.withHorizontalFacing(Chapter1Blocks.noticeBoard(), Direction.SOUTH));
-        Chapter1Blocks.populateNoticeBoard(
-            level,
-            cacheBoardPos,
-            "RLY-04 Cache Log",
-            "Relay Archive",
-            List.of(
-                "RLY-04 Cache Sequence:\n[OLD #0041] Two-hop relayed tail.\nTimestamp predates outage.\nOrigin: UNKNOWN.",
-                "Maintenance Note:\nVerify Low & High terminals under remote cutoff before routing the sole power bus."
-            )
-        );
+        populateStationCacheBoard(level, cacheBoardPos);
 
         // Sealed SAM Maintenance Pod (2x3x2 enclosed iron/copper/glass pod beside station)
         fillBox(level, podOrigin, podOrigin.offset(1, 2, 1), Blocks.IRON_BLOCK.defaultBlockState());
@@ -257,6 +257,16 @@ public final class Chapter1SiteBuilder {
             Chapter1Blocks.withHorizontalFacing(Chapter1Blocks.crystalDisplay(), Direction.WEST));
         placeFixture(level, sites, Chapter1FixtureRole.S5_RECEIPT_CONSOLE, origin.offset(9, 2, 10),
             Blocks.CHISELED_COPPER.defaultBlockState());
+    }
+
+    private static void populateStationCacheBoard(ServerLevel level, BlockPos pos) {
+        Chapter1Blocks.populateNoticeBoard(
+            level,
+            pos,
+            CACHE_BOARD_TITLE,
+            CACHE_BOARD_AUTHOR,
+            CACHE_BOARD_PAGES
+        );
     }
 
     private static BlockState defaultStateFor(Chapter1FixtureRole role) {

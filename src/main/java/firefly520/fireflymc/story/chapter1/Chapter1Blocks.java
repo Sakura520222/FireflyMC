@@ -1,7 +1,7 @@
 package firefly520.fireflymc.story.chapter1;
 
 import firefly520.fireflymc.FireflyMCMod;
-import java.lang.reflect.Method;
+import java.lang.invoke.MethodType;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -20,7 +20,9 @@ import net.minecraft.world.item.component.WrittenBookContent;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CopperBulbBlock;
+import net.minecraft.world.level.block.LecternBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.LecternBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
@@ -31,6 +33,15 @@ import net.minecraft.world.level.block.state.properties.Property;
  * copper bulbs for Chapter 1, with functional vanilla fallbacks when Supplementaries is absent.
  */
 public final class Chapter1Blocks {
+    private static final String SUPP_NOTICE_BOARD_TILE_CLASS =
+        "net.mehvahdjukaar.supplementaries.common.block.tiles.NoticeBoardBlockTile";
+    private static final String SUPP_SPEAKER_TILE_CLASS =
+        "net.mehvahdjukaar.supplementaries.common.block.tiles.SpeakerBlockTile";
+
+    private static final MethodType SET_WAXED_TYPE = MethodType.methodType(void.class, boolean.class);
+    private static final MethodType SET_VOLUME_TYPE = MethodType.methodType(void.class, double.class);
+    private static final MethodType SET_MESSAGE_TYPE = MethodType.methodType(void.class, Component.class);
+
     private Chapter1Blocks() {}
 
     public static Block noticeBoard() {
@@ -173,8 +184,13 @@ public final class Chapter1Blocks {
     }
 
     /**
-     * Populates a Supplementaries NoticeBoardBlockTile (if installed) with a waxed written book
-     * displaying the station's old cache summary so players can also view it visually in-world.
+     * Populates a Supplementaries NoticeBoardBlockTile (if installed) or vanilla Lectern fallback
+     * with a written book displaying the station's old cache summary so players can also view it
+     * visually in-world.
+     *
+     * <p>Uses {@link ServerSafeMemberAccess} instead of {@link Class#getMethod} because
+     * {@code NoticeBoardBlockTile} declares client-only {@code Material getCachedPattern()}, which
+     * causes {@code Class.getMethod} to throw {@link NoClassDefFoundError} on Dedicated Server.</p>
      */
     public static void populateNoticeBoard(
         ServerLevel level,
@@ -190,23 +206,49 @@ public final class Chapter1Blocks {
         if (be == null) {
             return;
         }
-        try {
-            ItemStack book = new ItemStack(Items.WRITTEN_BOOK);
-            List<Filterable<Component>> bookPages = pages.stream()
-                .map(text -> Filterable.passThrough((Component) Component.literal(text)))
-                .toList();
-            book.set(
-                DataComponents.WRITTEN_BOOK_CONTENT,
-                new WrittenBookContent(Filterable.passThrough(title), author, 0, bookPages, true)
-            );
-            if (be instanceof Container container && container.getContainerSize() > 0) {
-                container.setItem(0, book);
+        ItemStack book = createCacheWrittenBook(title, author, pages);
+        populateNoticeBoardBlockEntity(level, pos, be, book);
+    }
+
+    static ItemStack createCacheWrittenBook(String title, String author, List<String> pages) {
+        ItemStack book = new ItemStack(Items.WRITTEN_BOOK);
+        List<Filterable<Component>> bookPages = pages.stream()
+            .map(text -> Filterable.passThrough((Component) Component.literal(text)))
+            .toList();
+        book.set(
+            DataComponents.WRITTEN_BOOK_CONTENT,
+            new WrittenBookContent(Filterable.passThrough(title), author, 0, bookPages, true)
+        );
+        return book;
+    }
+
+    static void populateNoticeBoardBlockEntity(
+        ServerLevel level,
+        BlockPos pos,
+        BlockEntity be,
+        ItemStack book
+    ) {
+        boolean populated = false;
+        if (be instanceof Container container && container.getContainerSize() > 0) {
+            container.setItem(0, book);
+            populated = true;
+        } else if (be instanceof LecternBlockEntity lectern) {
+            lectern.setBook(book);
+            BlockState state = level.getBlockState(pos);
+            if (state.hasProperty(LecternBlock.HAS_BOOK) && !state.getValue(LecternBlock.HAS_BOOK)) {
+                level.setBlock(pos, state.setValue(LecternBlock.HAS_BOOK, true), Block.UPDATE_ALL);
             }
-            Method setWaxed = be.getClass().getMethod("setWaxed", boolean.class);
-            setWaxed.invoke(be, true);
+            populated = true;
+        }
+        if (SUPP_NOTICE_BOARD_TILE_CLASS.equals(be.getClass().getName())) {
+            boolean waxed = ServerSafeMemberAccess.invokeVoid(be, "setWaxed", SET_WAXED_TYPE, true);
+            if (!waxed) {
+                FireflyMCMod.LOGGER.debug(
+                    "[Chapter1] NoticeBoardBlockTile.setWaxed(boolean) not found; skipping wax flag");
+            }
+        }
+        if (populated) {
             be.setChanged();
-        } catch (ReflectiveOperationException | RuntimeException ignored) {
-            // Non-Supplementaries lectern fallback or incompatible tile version: chat readout still works.
         }
     }
 
@@ -231,21 +273,15 @@ public final class Chapter1Blocks {
             0.9F
         );
         BlockEntity be = level.getBlockEntity(pos);
-        if (be == null) {
+        if (be == null || !SUPP_SPEAKER_TILE_CLASS.equals(be.getClass().getName())) {
             return;
         }
-        if (!"net.mehvahdjukaar.supplementaries.common.block.tiles.SpeakerBlockTile"
-            .equals(be.getClass().getName())) {
-            return;
-        }
-        try {
-            Method setVolume = be.getClass().getMethod("setVolume", double.class);
-            setVolume.invoke(be, 12.0D);
-            Method setMessage = be.getClass().getMethod("setMessage", Component.class);
-            setMessage.invoke(be, statusText);
+        boolean volumeUpdated = ServerSafeMemberAccess.invokeVoid(be, "setVolume", SET_VOLUME_TYPE, 12.0D);
+        boolean messageUpdated = ServerSafeMemberAccess.invokeVoid(be, "setMessage", SET_MESSAGE_TYPE, statusText);
+        if (volumeUpdated || messageUpdated) {
             be.setChanged();
-        } catch (ReflectiveOperationException exception) {
-            FireflyMCMod.LOGGER.debug("SpeakerBlockTile reflective update skipped: {}", exception.getMessage());
+        } else {
+            FireflyMCMod.LOGGER.debug("[Chapter1] SpeakerBlockTile server-safe update methods unavailable");
         }
     }
 

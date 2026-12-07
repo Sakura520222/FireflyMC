@@ -1,7 +1,7 @@
 package firefly520.fireflymc.story.chapter1;
 
 import firefly520.fireflymc.FireflyMCMod;
-import java.lang.reflect.Method;
+import java.lang.invoke.MethodType;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -42,6 +42,14 @@ public final class FireflyNpcService {
 
     private static final String MAID_CLASS_NAME =
         "com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid";
+
+    private static final MethodType BOOLEAN_GETTER = MethodType.methodType(boolean.class);
+    private static final MethodType STRING_GETTER = MethodType.methodType(String.class);
+    private static final MethodType BOOLEAN_SETTER = MethodType.methodType(void.class, boolean.class);
+    private static final MethodType SET_YSM_MODEL_TYPE =
+        MethodType.methodType(void.class, String.class, String.class, Component.class);
+    private static final MethodType PLAY_ROULETTE_TYPE = MethodType.methodType(void.class, String.class);
+    private static final MethodType VOID_NO_ARGS = MethodType.methodType(void.class);
 
     @Nullable
     private String activeAnimation;
@@ -233,16 +241,15 @@ public final class FireflyNpcService {
         if (!isMaidEntity(entity)) {
             return Optional.empty();
         }
-        try {
-            boolean isYsm = (boolean) entity.getClass().getMethod("isYsmModel").invoke(entity);
-            if (!isYsm) {
-                return Optional.empty();
-            }
-            Object id = entity.getClass().getMethod("getYsmModelId").invoke(entity);
-            return id instanceof String s && !s.isBlank() ? Optional.of(s) : Optional.empty();
-        } catch (ReflectiveOperationException exception) {
+        boolean isYsm = ServerSafeMemberAccess
+            .invokeVirtual(entity, "isYsmModel", BOOLEAN_GETTER, Boolean.class)
+            .orElse(false);
+        if (!isYsm) {
             return Optional.empty();
         }
+        return ServerSafeMemberAccess
+            .invokeVirtual(entity, "getYsmModelId", STRING_GETTER, String.class)
+            .filter(id -> !id.isBlank());
     }
 
     /** Reads whether EntityMaid currently reports {@code rouletteAnimPlaying == true}. */
@@ -250,11 +257,7 @@ public final class FireflyNpcService {
         if (!isMaidEntity(entity)) {
             return false;
         }
-        try {
-            return entity.getClass().getField("rouletteAnimPlaying").getBoolean(entity);
-        } catch (ReflectiveOperationException exception) {
-            return false;
-        }
+        return ServerSafeMemberAccess.getBooleanField(entity, "rouletteAnimPlaying").orElse(false);
     }
 
     public void clearRuntimeState() {
@@ -307,32 +310,36 @@ public final class FireflyNpcService {
     }
 
     private void applyMaidYsmFields(Entity maid, Component displayName) {
-        try {
-            Class<?> maidClass = maid.getClass();
-            Method setHomeMode = maidClass.getMethod("setHomeModeEnable", boolean.class);
-            setHomeMode.invoke(maid, true);
-            Method setSitting = maidClass.getMethod("setInSittingPose", boolean.class);
-            setSitting.invoke(maid, false);
+        ServerSafeMemberAccess.invokeVoid(maid, "setHomeModeEnable", BOOLEAN_SETTER, true);
+        ServerSafeMemberAccess.invokeVoid(maid, "setInSittingPose", BOOLEAN_SETTER, false);
 
-            Method isYsmMethod = maidClass.getMethod("isYsmModel");
-            Method getModelIdMethod = maidClass.getMethod("getYsmModelId");
-            Method getTextureMethod = maidClass.getMethod("getYsmModelTexture");
-            boolean alreadyYsm = (boolean) isYsmMethod.invoke(maid);
-            String currentId = (String) getModelIdMethod.invoke(maid);
-            String currentTex = (String) getTextureMethod.invoke(maid);
-
-            String desiredModelId = ysmModelId();
-            String desiredTexture = ysmTexture();
-            if (!alreadyYsm) {
-                maidClass.getMethod("setIsYsmModel", boolean.class).invoke(maid, true);
-            }
-            if (!desiredModelId.equals(currentId) || !desiredTexture.equals(currentTex)) {
-                maidClass.getMethod("setYsmModel", String.class, String.class, Component.class)
-                    .invoke(maid, desiredModelId, desiredTexture, displayName);
-            }
-        } catch (ReflectiveOperationException exception) {
+        Optional<Boolean> alreadyYsmOpt = ServerSafeMemberAccess.invokeVirtual(
+            maid, "isYsmModel", BOOLEAN_GETTER, Boolean.class);
+        if (alreadyYsmOpt.isEmpty()) {
             FireflyMCMod.LOGGER.warn(
-                "[Chapter1] Failed to apply YSM fields to EntityMaid: {}", exception.getMessage());
+                "[Chapter1] EntityMaid YSM integration methods unavailable on {}", maid.getClass().getName());
+            return;
+        }
+        boolean alreadyYsm = alreadyYsmOpt.get();
+        String currentId = ServerSafeMemberAccess
+            .invokeVirtual(maid, "getYsmModelId", STRING_GETTER, String.class)
+            .orElse("");
+        String currentTex = ServerSafeMemberAccess
+            .invokeVirtual(maid, "getYsmModelTexture", STRING_GETTER, String.class)
+            .orElse("");
+
+        String desiredModelId = ysmModelId();
+        String desiredTexture = ysmTexture();
+        if (!alreadyYsm) {
+            ServerSafeMemberAccess.invokeVoid(maid, "setIsYsmModel", BOOLEAN_SETTER, true);
+        }
+        if (!desiredModelId.equals(currentId) || !desiredTexture.equals(currentTex)) {
+            boolean applied = ServerSafeMemberAccess.invokeVoid(
+                maid, "setYsmModel", SET_YSM_MODEL_TYPE, desiredModelId, desiredTexture, displayName);
+            if (!applied) {
+                FireflyMCMod.LOGGER.warn(
+                    "[Chapter1] Failed to invoke EntityMaid.setYsmModel on {}", maid.getClass().getName());
+            }
         }
     }
 
@@ -340,25 +347,20 @@ public final class FireflyNpcService {
         if (!isMaidEntity(entity)) {
             return false;
         }
-        try {
-            entity.getClass().getMethod("playRouletteAnim", String.class).invoke(entity, animName);
-            return true;
-        } catch (ReflectiveOperationException exception) {
-            FireflyMCMod.LOGGER.debug(
-                "[Chapter1] playRouletteAnim({}) skipped: {}", animName, exception.getMessage());
-            return false;
+        boolean invoked = ServerSafeMemberAccess.invokeVoid(
+            entity, "playRouletteAnim", PLAY_ROULETTE_TYPE, animName);
+        if (!invoked) {
+            FireflyMCMod.LOGGER.debug("[Chapter1] playRouletteAnim({}) skipped: method unavailable", animName);
         }
+        return invoked;
     }
 
     private void invokeStopRouletteAnim(Entity entity) {
         if (!isMaidEntity(entity)) {
             return;
         }
-        try {
-            entity.getClass().getMethod("stopRouletteAnim").invoke(entity);
-        } catch (ReflectiveOperationException exception) {
-            FireflyMCMod.LOGGER.debug(
-                "[Chapter1] stopRouletteAnim skipped: {}", exception.getMessage());
+        if (!ServerSafeMemberAccess.invokeVoid(entity, "stopRouletteAnim", VOID_NO_ARGS)) {
+            FireflyMCMod.LOGGER.debug("[Chapter1] stopRouletteAnim skipped: method unavailable");
         }
     }
 }
