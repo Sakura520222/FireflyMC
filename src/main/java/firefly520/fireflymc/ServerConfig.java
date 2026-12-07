@@ -83,9 +83,9 @@ public class ServerConfig {
                     .define("chapter1AutoExtractYsmModel", true);
 
             chapter1FireflyYsmModelId = builder
-                    .comment("第一章流萤 NPC 使用的 YSM 模型 ID（默认对应春日手信原包 流萤-春日手信v1.0.ysm）")
+                    .comment("第一章流萤 NPC 使用的 YSM 模型 ID（YSM 2.6.5 对 custom/ 下的 .ysm 包保留扩展名，默认 流萤-春日手信v1.0.ysm；运行时也会自动对照 YSM 实时注册表解析）")
                     .translation("fireflymc.config.server.chapter1_firefly_ysm_model_id")
-                    .define("chapter1FireflyYsmModelId", "流萤-春日手信v1.0");
+                    .define("chapter1FireflyYsmModelId", "流萤-春日手信v1.0.ysm");
 
             chapter1FireflyYsmTexture = builder
                     .comment("第一章流萤 NPC 使用的 YSM 材质名（默认 default）")

@@ -98,8 +98,10 @@ public final class Chapter1Ids {
 
     // Yes Steve Model (soft dependency; mod ID and Spring Missive bundled model defaults)
     public static final String MOD_ID_YSM = "yes_steve_model";
-    public static final String YSM_FIREFLY_MODEL_ID = "流萤-春日手信v1.0";
-    public static final String YSM_FIREFLY_MODEL_FILE = YSM_FIREFLY_MODEL_ID + ".ysm";
+    public static final String YSM_FIREFLY_MODEL_STEM = "流萤-春日手信v1.0";
+    public static final String YSM_FIREFLY_MODEL_FILE = YSM_FIREFLY_MODEL_STEM + ".ysm";
+    // YSM 2.6.5 registers packed .ysm archives in custom/ with the .ysm extension intact.
+    public static final String YSM_FIREFLY_MODEL_ID = YSM_FIREFLY_MODEL_FILE;
     public static final String YSM_FIREFLY_RESOURCE_PATH =
         "/assets/fireflymc/ysm/" + YSM_FIREFLY_MODEL_FILE;
     public static final String YSM_FIREFLY_MANIFEST_RESOURCE_PATH =

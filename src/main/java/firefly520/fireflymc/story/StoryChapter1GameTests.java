@@ -167,7 +167,7 @@ public final class StoryChapter1GameTests {
                         "Firefly host must be EntityMaid when Touhou Little Maid is installed");
                     helper.assertValueEqual(
                         runtime.fireflyNpc().inspectMaidYsmModelId(firefly).orElse(""),
-                        runtime.fireflyNpc().ysmModelId(),
+                        runtime.fireflyNpc().effectiveYsmModelId(),
                         "EntityMaid must carry Spring Missive YSM model ID"
                     );
                 }
@@ -491,6 +491,123 @@ public final class StoryChapter1GameTests {
             } catch (IOException ignored) {
             }
             Chapter1Runtime.instance().extractYsmModel(server);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "story_empty", batch = "story-chapter1-ysm", timeoutTicks = 400)
+    public static void ysmRegistryReadinessRetryReadbackAndOldSaveSelfHealing(
+        GameTestHelper helper
+    ) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel overworld = server.overworld();
+        Chapter1WorldSites sites = Chapter1WorldSites.get(server);
+        Chapter1Runtime runtime = Chapter1Runtime.instance();
+        FireflyNpcService npcService = runtime.fireflyNpc();
+        WorldStoryState world = WorldStoryState.get(server);
+        CompoundTag worldBefore = world.serializeNBT(server.registryAccess());
+
+        try {
+            sites.clear();
+            // Step 1: Verify extraction + reload pipeline runs cleanly.
+            var extraction = runtime.extractYsmModel(server);
+            helper.assertTrue(
+                extraction.status() != Chapter1YsmModelExtractor.ExtractionStatus.FAILED,
+                "YSM extraction must succeed before NPC verification");
+            helper.assertTrue(
+                Files.isRegularFile(extraction.targetPath()),
+                "Extracted .ysm file must exist on disk");
+
+            try (PlayerSession session = new PlayerSession(helper, UUID.randomUUID(), "ch1-ysm-heal")) {
+                completePersonalPrologue(session.player);
+                runPendingTasksAndFlush(server);
+                Chapter1WorldSites bound = runtime.ensureStationForPlayer(session.player);
+                Entity firefly = bound.fireflyEntityUuid().map(overworld::getEntity).orElse(null);
+                helper.assertTrue(firefly != null && firefly.isAlive(), "Firefly NPC must exist");
+
+                if (npcService.isTouhouLittleMaidInstalled()) {
+                    helper.assertTrue(npcService.isMaidEntity(firefly),
+                        "Firefly NPC must be EntityMaid when TLM is loaded");
+
+                    // Step 2: Simulate legacy config without .ysm while YSM async reload is still in progress.
+                    npcService.setYsmModelId(Chapter1Ids.YSM_FIREFLY_MODEL_STEM);
+                    npcService.setYsmRegistryProbe(srv -> new firefly520.fireflymc.story.chapter1.Chapter1YsmRegistry.RegistrySnapshot(
+                        true, true, true, java.util.Set.of("default", "wine_fox/18_wedding"), "test_reloading"
+                    ));
+                    var waiting = npcService.reconcileFireflyEntity(overworld, bound, firefly, "test_wait")
+                        .orElseThrow();
+                    helper.assertValueEqual(waiting.status(),
+                        FireflyNpcService.YsmApplyStatus.WAITING_FOR_YSM_REGISTRY,
+                        "Must wait and retry when YSM registry has not yet registered Firefly model");
+                    helper.assertTrue(npcService.needsYsmReconciliation(),
+                        "Pending reconciliation flag must stay active during async reload");
+
+                    // Step 3: Simulate YSM finishing reload with packed archive ID (with .ysm extension).
+                    npcService.setYsmRegistryProbe(srv -> new firefly520.fireflymc.story.chapter1.Chapter1YsmRegistry.RegistrySnapshot(
+                        true, true, true,
+                        java.util.Set.of("default", "wine_fox/18_wedding", Chapter1Ids.YSM_FIREFLY_MODEL_ID),
+                        "test_ready"
+                    ));
+                    // Corrupt entity fields to simulate an old-save NPC written without .ysm and with isYsmModel=false.
+                    firefly520.fireflymc.story.chapter1.ServerSafeMemberAccess.invokeVoid(
+                        firefly, "setIsYsmModel",
+                        java.lang.invoke.MethodType.methodType(void.class, boolean.class), false);
+                    firefly520.fireflymc.story.chapter1.ServerSafeMemberAccess.invokeVoid(
+                        firefly, "setYsmModel",
+                        java.lang.invoke.MethodType.methodType(void.class, String.class, String.class,
+                            net.minecraft.network.chat.Component.class),
+                        Chapter1Ids.YSM_FIREFLY_MODEL_STEM, "wrong_tex",
+                        net.minecraft.network.chat.Component.literal("old"));
+                    helper.assertFalse(npcService.isMaidYsmEnabled(firefly),
+                        "Old-save simulation must start with isYsmModel=false");
+
+                    // Step 4: Fire PlayerEvent.StartTracking -> old-save NPC must self-heal immediately!
+                    NeoForge.EVENT_BUS.post(
+                        new net.neoforged.neoforge.event.entity.player.PlayerEvent.StartTracking(
+                            session.player, firefly));
+                    helper.assertTrue(npcService.isMaidYsmEnabled(firefly),
+                        "StartTracking reconciliation must restore isYsmModel=true");
+                    helper.assertValueEqual(
+                        npcService.inspectMaidYsmModelId(firefly).orElse(""),
+                        Chapter1Ids.YSM_FIREFLY_MODEL_ID,
+                        "Legacy stem config must auto-resolve to YSM 2.6.5 .ysm archive ID and verify readback"
+                    );
+                    helper.assertValueEqual(
+                        npcService.inspectMaidYsmTexture(firefly).orElse(""),
+                        Chapter1Ids.YSM_FIREFLY_TEXTURE,
+                        "Texture must reconcile and read back as default"
+                    );
+                    var verified = npcService.lastYsmApplyReport().orElseThrow();
+                    helper.assertValueEqual(verified.status(),
+                        FireflyNpcService.YsmApplyStatus.APPLIED_AND_VERIFIED,
+                        "Final apply status must be APPLIED_AND_VERIFIED");
+                    helper.assertFalse(npcService.needsYsmReconciliation(),
+                        "Reconciliation retry flag clears after verified write");
+
+                    // Step 5: Verify retry cap stops cleanly when model stays absent.
+                    npcService.setYsmRegistryProbe(srv -> new firefly520.fireflymc.story.chapter1.Chapter1YsmRegistry.RegistrySnapshot(
+                        true, true, true, java.util.Set.of("default"), "test_missing"
+                    ));
+                    FireflyNpcService.YsmApplyReport lastReport = null;
+                    for (int i = 0; i < FireflyNpcService.MAX_YSM_APPLY_ATTEMPTS; i++) {
+                        lastReport = npcService.reconcileFireflyEntity(
+                            overworld, bound, firefly, "test_cap_" + i).orElseThrow();
+                    }
+                    helper.assertTrue(lastReport != null, "Retry cap must produce report");
+                    helper.assertValueEqual(lastReport.status(),
+                        FireflyNpcService.YsmApplyStatus.RETRIES_EXHAUSTED,
+                        "Retries must cap at MAX_YSM_APPLY_ATTEMPTS");
+                    helper.assertFalse(npcService.needsYsmReconciliation(),
+                        "Must stop retrying after reaching cap");
+                }
+            }
+        } finally {
+            npcService.setYsmModelId(null);
+            npcService.setYsmRegistryProbe(null);
+            cleanupFireflyEntity(overworld, sites);
+            sites.clear();
+            world.deserializeNBT(server.registryAccess(), worldBefore);
+            world.setDirty();
         }
         helper.succeed();
     }

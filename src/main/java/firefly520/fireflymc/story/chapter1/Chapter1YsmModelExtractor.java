@@ -243,8 +243,9 @@ public final class Chapter1YsmModelExtractor {
         Path targetPath = resolveTargetPath(configDir);
         Path metadataPath = resolveMetadataPath(configDir);
         if (!enabled) {
-            FireflyMCMod.LOGGER.debug(
-                "[Chapter1] Automatic YSM model extraction is disabled in server config");
+            FireflyMCMod.LOGGER.info(
+                "[Chapter1] Step 1/4 Extract: Automatic YSM model extraction is disabled in server config (target={})",
+                targetPath);
             return new ExtractionResult(
                 ExtractionStatus.DISABLED, ReloadStatus.NOT_NEEDED, targetPath, "disabled");
         }
@@ -317,12 +318,14 @@ public final class Chapter1YsmModelExtractor {
             }
 
             if (bundledHashHex.equalsIgnoreCase(disk.sha256Hex())) {
-                if (existingMetadata.isEmpty() || existingMetadata.get().revision() < spec.revision()) {
+                if (existingMetadata.isEmpty()
+                    || existingMetadata.get().revision() < spec.revision()
+                    || !spec.modelId().equals(existingMetadata.get().modelId())) {
                     writeMetadataQuietly(metadataPath, spec, bundledHashHex, bundledBytes.length);
                 }
-                FireflyMCMod.LOGGER.debug(
-                    "[Chapter1] Firefly YSM model already up to date (v{} rev {}, sha256={}) at {}",
-                    spec.version(), spec.revision(), bundledHashHex, targetPath);
+                FireflyMCMod.LOGGER.info(
+                    "[Chapter1] Step 1/4 Extract: Firefly YSM model already up to date (modelId='{}', v{} rev {}, sha256={}) at {}",
+                    spec.modelId(), spec.version(), spec.revision(), bundledHashHex, targetPath);
                 return new ExtractionResult(
                     ExtractionStatus.SKIPPED_UNCHANGED,
                     ReloadStatus.NOT_NEEDED,
@@ -395,8 +398,8 @@ public final class Chapter1YsmModelExtractor {
 
         if (!ysmLoaded.getAsBoolean()) {
             FireflyMCMod.LOGGER.info(
-                "[Chapter1] Extracted Firefly YSM model v{} (rev {}, sha256={}) to {} (Yes Steve Model not loaded; skipping reload)",
-                spec.version(), spec.revision(), bundledHashHex, targetPath);
+                "[Chapter1] Step 1/4 Extract: Extracted Firefly YSM model '{}' v{} (rev {}, sha256={}) to {} (Yes Steve Model not loaded; skipping reload)",
+                spec.modelId(), spec.version(), spec.revision(), bundledHashHex, targetPath);
             return new ExtractionResult(writeStatus, ReloadStatus.YSM_NOT_LOADED, targetPath, null);
         }
 
@@ -405,20 +408,20 @@ public final class Chapter1YsmModelExtractor {
             reloaded = reloadAction.getAsBoolean();
         } catch (RuntimeException exception) {
             FireflyMCMod.LOGGER.warn(
-                "[Chapter1] Failed to trigger automatic YSM reload after extracting {}: {}",
+                "[Chapter1] Step 1/4 Extract: Failed to trigger automatic YSM reload after extracting {}: {}",
                 targetPath, exception.getMessage());
         }
 
         if (reloaded) {
             FireflyMCMod.LOGGER.info(
-                "[Chapter1] Extracted Firefly YSM model v{} (rev {}, sha256={}) to {} and triggered /ysm model reload",
-                spec.version(), spec.revision(), bundledHashHex, targetPath);
+                "[Chapter1] Step 1/4 Extract: Extracted Firefly YSM model '{}' v{} (rev {}, sha256={}) to {} and triggered /ysm model reload",
+                spec.modelId(), spec.version(), spec.revision(), bundledHashHex, targetPath);
             return new ExtractionResult(writeStatus, ReloadStatus.RELOADED, targetPath, null);
         }
 
         FireflyMCMod.LOGGER.warn(
-            "[Chapter1] Extracted Firefly YSM model v{} (rev {}) to {}, but automatic YSM reload is unavailable; please run /ysm model reload",
-            spec.version(), spec.revision(), targetPath);
+            "[Chapter1] Step 1/4 Extract: Extracted Firefly YSM model '{}' v{} (rev {}) to {}, but automatic YSM reload is unavailable; please run /ysm model reload",
+            spec.modelId(), spec.version(), spec.revision(), targetPath);
         return new ExtractionResult(
             writeStatus, ReloadStatus.MANUAL_RELOAD_REQUIRED, targetPath, "manual reload required");
     }

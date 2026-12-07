@@ -1,5 +1,6 @@
 package firefly520.fireflymc.story.chapter1;
 
+import firefly520.fireflymc.FireflyMCMod;
 import firefly520.fireflymc.story.StoryTriggers;
 import firefly520.fireflymc.story.adapter.StorySessionGate;
 import firefly520.fireflymc.story.chapter1.network.Chapter1DialogueChoicePayload;
@@ -28,6 +29,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -73,6 +75,10 @@ public final class Chapter1Runtime {
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, INSTANCE::onEntityInteract);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, INSTANCE::onEntityInteractSpecific);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, INSTANCE::onLivingIncomingDamage);
+        // Reconcile Firefly NPC YSM fields BEFORE Touhou Little Maid's NORMAL-priority MaidTrackEvent
+        // sends SyncYsmMaidDataPackage to tracking clients, so old saves self-heal before sync.
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, INSTANCE::onStartTracking);
+        NeoForge.EVENT_BUS.addListener(INSTANCE::onEntityJoinLevel);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onRightClickBlock);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onServerStarted);
@@ -100,6 +106,7 @@ public final class Chapter1Runtime {
         Chapter1YsmModelExtractor.ExtractionResult result =
             Chapter1YsmModelExtractor.extractOnServerStart(server);
         lastYsmExtraction = result;
+        fireflyNpc.onYsmReloadTriggered();
         return result;
     }
 
@@ -231,6 +238,44 @@ public final class Chapter1Runtime {
         }
     }
 
+    private void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        Entity entity = event.getEntity();
+        if (!fireflyNpc.isFireflyNpc(entity)) {
+            return;
+        }
+        Chapter1WorldSites sites = Chapter1WorldSites.get(level.getServer());
+        fireflyNpc.reconcileFireflyEntity(level, sites, entity, "entity_join_level");
+    }
+
+    private void onStartTracking(PlayerEvent.StartTracking event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        Entity target = event.getTarget();
+        if (!fireflyNpc.isFireflyNpc(target)) {
+            return;
+        }
+        if (!(target.level() instanceof ServerLevel level)) {
+            return;
+        }
+        Chapter1WorldSites sites = Chapter1WorldSites.get(level.getServer());
+        Optional<FireflyNpcService.YsmApplyReport> reportOpt =
+            fireflyNpc.reconcileFireflyEntity(level, sites, target, "player_start_tracking");
+        if (fireflyNpc.isMaidEntity(target)) {
+            boolean isYsm = fireflyNpc.isMaidYsmEnabled(target);
+            String modelId = fireflyNpc.inspectMaidYsmModelId(target).orElse("");
+            String texture = fireflyNpc.inspectMaidYsmTexture(target).orElse("");
+            String status = reportOpt.map(r -> r.status().name()).orElse("UNKNOWN");
+            FireflyMCMod.LOGGER.info(
+                "[Chapter1] Step 4/4 Sync: Player {} started tracking Firefly NPC uuid={} "
+                    + "(isYsmModel={}, modelId='{}', texture='{}', status={})",
+                player.getScoreboardName(), target.getUUID(), isYsm, modelId, texture, status);
+        }
+    }
+
     private void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
         if (event.getHand() != InteractionHand.MAIN_HAND) {
             return;
@@ -316,7 +361,12 @@ public final class Chapter1Runtime {
     }
 
     private void onServerStarted(ServerStartedEvent event) {
-        extractYsmModel(event.getServer());
+        MinecraftServer server = event.getServer();
+        extractYsmModel(server);
+        Chapter1WorldSites sites = Chapter1WorldSites.get(server);
+        if (sites.isInitialized()) {
+            fireflyNpc.ensureFireflyPresent(server.overworld(), sites);
+        }
     }
 
     private void onServerStopping(ServerStoppingEvent event) {
