@@ -141,7 +141,7 @@ public final class StoryBookService {
         stack.set(
             DataComponents.WRITTEN_BOOK_CONTENT,
             new WrittenBookContent(
-                Filterable.passThrough("FireflyMC Field Notes"),
+                Filterable.passThrough("FireflyMC"),
                 "FireflyMC",
                 0,
                 pages,

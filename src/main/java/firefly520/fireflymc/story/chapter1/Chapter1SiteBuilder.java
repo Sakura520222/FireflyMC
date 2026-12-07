@@ -36,11 +36,11 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 public final class Chapter1SiteBuilder {
     private static final int WATCHTOWER_SEARCH_CHUNK_RADIUS = 24;
     private static final int HIGH_TERMINAL_ELEVATION = 7;
-    private static final String CACHE_BOARD_TITLE = "RLY-04 Cache Log";
-    private static final String CACHE_BOARD_AUTHOR = "Relay Archive";
+    private static final String CACHE_BOARD_TITLE = "RLY-04";
+    private static final String CACHE_BOARD_AUTHOR = "---";
     private static final List<String> CACHE_BOARD_PAGES = List.of(
-        "RLY-04 Cache Sequence:\n[OLD #0041] Two-hop relayed tail.\nTimestamp predates outage.\nOrigin: UNKNOWN.",
-        "Maintenance Note:\nVerify Low & High terminals under remote cutoff before routing the sole power bus."
+        "RLY-04\n#0041\n● → ○ → ○\n[?]",
+        "↓ [1]  ↑ [2]\n✕ ⟲\n⚡ → ↑"
     );
 
     private Chapter1SiteBuilder() {}
@@ -121,31 +121,31 @@ public final class Chapter1SiteBuilder {
         Chapter1WorldSites sites
     ) {
         // 1. Safe lowland deck (13x13) with walkable clearance above.
-        fillBox(level, origin.offset(0, 0, 0), origin.offset(12, 0, 12),
+        fillBox(level, sites, origin.offset(0, 0, 0), origin.offset(12, 0, 12),
             Blocks.POLISHED_ANDESITE.defaultBlockState());
-        fillBox(level, origin.offset(0, 1, 0), origin.offset(12, 5, 12),
+        fillBox(level, sites, origin.offset(0, 1, 0), origin.offset(12, 5, 12),
             Blocks.AIR.defaultBlockState());
 
         // Low perimeter framing + subtle lighting (keeps natural watchtower silhouette intact if adjacent).
         for (int i = 0; i <= 12; i++) {
             if (i < 5 || i > 7) {
-                level.setBlock(origin.offset(i, 1, 12), Blocks.STONE_BRICK_WALL.defaultBlockState(), Block.UPDATE_ALL);
+                setSiteBlock(level, sites, origin.offset(i, 1, 12), Blocks.STONE_BRICK_WALL.defaultBlockState());
             }
-            level.setBlock(origin.offset(i, 1, 0), Blocks.STONE_BRICK_WALL.defaultBlockState(), Block.UPDATE_ALL);
+            setSiteBlock(level, sites, origin.offset(i, 1, 0), Blocks.STONE_BRICK_WALL.defaultBlockState());
         }
         if (!besideNaturalTower) {
             // Fallback station rear relay shelter canopy
-            fillBox(level, origin.offset(0, 4, 0), origin.offset(7, 4, 5),
+            fillBox(level, sites, origin.offset(0, 4, 0), origin.offset(7, 4, 5),
                 Blocks.SMOOTH_STONE_SLAB.defaultBlockState());
             for (int y = 1; y <= 3; y++) {
-                level.setBlock(origin.offset(0, y, 0), Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState(), Block.UPDATE_ALL);
-                level.setBlock(origin.offset(7, y, 0), Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState(), Block.UPDATE_ALL);
-                level.setBlock(origin.offset(0, y, 5), Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState(), Block.UPDATE_ALL);
+                setSiteBlock(level, sites, origin.offset(0, y, 0), Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState());
+                setSiteBlock(level, sites, origin.offset(7, y, 0), Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState());
+                setSiteBlock(level, sites, origin.offset(0, y, 5), Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState());
             }
         }
 
         // Stage 1: Arrival perimeter lantern at the south walkway entrance
-        level.setBlock(origin.offset(6, 1, 12), Blocks.POLISHED_DEEPSLATE_WALL.defaultBlockState(), Block.UPDATE_ALL);
+        setSiteBlock(level, sites, origin.offset(6, 1, 12), Blocks.POLISHED_DEEPSLATE_WALL.defaultBlockState());
         placeFixture(level, sites, Chapter1FixtureRole.S1_ARRIVAL_LANTERN, origin.offset(6, 2, 12),
             Blocks.LANTERN.defaultBlockState());
 
@@ -156,18 +156,18 @@ public final class Chapter1SiteBuilder {
         populateStationCacheBoard(level, cacheBoardPos);
 
         // Sealed SAM Maintenance Pod (2x3x2 enclosed iron/copper/glass pod beside station)
-        fillBox(level, podOrigin, podOrigin.offset(1, 2, 1), Blocks.IRON_BLOCK.defaultBlockState());
-        level.setBlock(podOrigin.offset(0, 1, 1), Blocks.TINTED_GLASS.defaultBlockState(), Block.UPDATE_ALL);
-        level.setBlock(podOrigin.offset(1, 1, 1), Blocks.TINTED_GLASS.defaultBlockState(), Block.UPDATE_ALL);
-        level.setBlock(podOrigin.offset(0, 3, 0), Blocks.WAXED_CUT_COPPER_SLAB.defaultBlockState(), Block.UPDATE_ALL);
-        level.setBlock(podOrigin.offset(1, 3, 0), Blocks.WAXED_CUT_COPPER_SLAB.defaultBlockState(), Block.UPDATE_ALL);
-        level.setBlock(podOrigin.offset(0, 3, 1), Blocks.WAXED_CUT_COPPER_SLAB.defaultBlockState(), Block.UPDATE_ALL);
-        level.setBlock(podOrigin.offset(1, 3, 1), Blocks.WAXED_CUT_COPPER_SLAB.defaultBlockState(), Block.UPDATE_ALL);
+        fillBox(level, sites, podOrigin, podOrigin.offset(1, 2, 1), Blocks.IRON_BLOCK.defaultBlockState());
+        setSiteBlock(level, sites, podOrigin.offset(0, 1, 1), Blocks.TINTED_GLASS.defaultBlockState());
+        setSiteBlock(level, sites, podOrigin.offset(1, 1, 1), Blocks.TINTED_GLASS.defaultBlockState());
+        setSiteBlock(level, sites, podOrigin.offset(0, 3, 0), Blocks.WAXED_CUT_COPPER_SLAB.defaultBlockState());
+        setSiteBlock(level, sites, podOrigin.offset(1, 3, 0), Blocks.WAXED_CUT_COPPER_SLAB.defaultBlockState());
+        setSiteBlock(level, sites, podOrigin.offset(0, 3, 1), Blocks.WAXED_CUT_COPPER_SLAB.defaultBlockState());
+        setSiteBlock(level, sites, podOrigin.offset(1, 3, 1), Blocks.WAXED_CUT_COPPER_SLAB.defaultBlockState());
         placeFixture(level, sites, Chapter1FixtureRole.S2_MAINTENANCE_POD, podOrigin.offset(1, 1, 2),
             Blocks.CHISELED_TUFF_BRICKS.defaultBlockState());
 
         // Stage 3: Lowland Bypass Inspection Terminal (south-west bench)
-        fillBox(level, lowOrigin.offset(-1, 0, -1), lowOrigin.offset(4, 0, 1),
+        fillBox(level, sites, lowOrigin.offset(-1, 0, -1), lowOrigin.offset(4, 0, 1),
             Blocks.POLISHED_DEEPSLATE.defaultBlockState());
         placeFixture(level, sites, Chapter1FixtureRole.S3_LOW_CRANK, lowOrigin.offset(0, 1, 0),
             Chapter1Blocks.withHorizontalFacing(Chapter1Blocks.crank(), Direction.NORTH));
@@ -185,17 +185,17 @@ public final class Chapter1SiteBuilder {
         BlockPos shaftBase = origin.offset(9, 1, 2);
         for (int dy = 0; dy < HIGH_TERMINAL_ELEVATION; dy++) {
             BlockPos cogPos = shaftBase.above(dy);
-            level.setBlock(cogPos, Chapter1Blocks.cogBlock().defaultBlockState(), Block.UPDATE_ALL);
+            setSiteBlock(level, sites, cogPos, Chapter1Blocks.cogBlock().defaultBlockState());
             // Climbable Supplementaries Rope beside the shaft
-            level.setBlock(shaftBase.offset(-1, dy, 0), Chapter1Blocks.rope().defaultBlockState(), Block.UPDATE_ALL);
+            setSiteBlock(level, sites, shaftBase.offset(-1, dy, 0), Chapter1Blocks.rope().defaultBlockState());
             // Walkable spiral/step stone walkway on the east flank so Peaceful/all players can walk up too
-            level.setBlock(origin.offset(11, 1 + dy, 9 - dy),
-                Blocks.STONE_BRICK_SLAB.defaultBlockState(), Block.UPDATE_ALL);
+            setSiteBlock(level, sites, origin.offset(11, 1 + dy, 9 - dy),
+                Blocks.STONE_BRICK_SLAB.defaultBlockState());
         }
         // Upper platform at High Terminal
-        fillBox(level, highOrigin.offset(-1, -1, -1), highOrigin.offset(3, -1, 3),
+        fillBox(level, sites, highOrigin.offset(-1, -1, -1), highOrigin.offset(3, -1, 3),
             Blocks.POLISHED_ANDESITE.defaultBlockState());
-        fillBox(level, highOrigin.offset(-1, 0, -1), highOrigin.offset(3, 3, 3),
+        fillBox(level, sites, highOrigin.offset(-1, 0, -1), highOrigin.offset(3, 3, 3),
             Blocks.AIR.defaultBlockState());
 
         // Stage 3: Highland External Inspection Terminal (elevated deck)
@@ -216,7 +216,7 @@ public final class Chapter1SiteBuilder {
             Chapter1Blocks.withHorizontalFacing(Chapter1Blocks.relayer(), Direction.WEST));
 
         // Stage 3 & 4: Lowland Host Console & Sole Power Bus Panel (north-center bench)
-        fillBox(level, origin.offset(4, 1, 1), origin.offset(8, 1, 2),
+        fillBox(level, sites, origin.offset(4, 1, 1), origin.offset(8, 1, 2),
             Blocks.POLISHED_DEEPSLATE.defaultBlockState());
         placeFixture(level, sites, Chapter1FixtureRole.S3_HOST_VERDICT, origin.offset(4, 2, 1),
             Blocks.CHISELED_COPPER.defaultBlockState());
@@ -243,7 +243,7 @@ public final class Chapter1SiteBuilder {
         Chapter1Blocks.setVoltageLossIndicator(level, origin.offset(4, 2, 2), true);
 
         // Stage 5: Speaker, Stale Cache Trap, Read-Only Re-check & Formal Receipt Console (east bench)
-        fillBox(level, origin.offset(8, 1, 6), origin.offset(10, 1, 10),
+        fillBox(level, sites, origin.offset(8, 1, 6), origin.offset(10, 1, 10),
             Blocks.POLISHED_DEEPSLATE.defaultBlockState());
         placeFixture(level, sites, Chapter1FixtureRole.S5_SPEAKER, origin.offset(9, 2, 6),
             Chapter1Blocks.withHorizontalFacing(Chapter1Blocks.speakerBlock(), Direction.WEST));
@@ -386,6 +386,8 @@ public final class Chapter1SiteBuilder {
     }
 
     private static BlockPos surfacePos(ServerLevel level, BlockPos xz) {
+        level.getChunk(net.minecraft.core.SectionPos.blockToSectionCoord(xz.getX()),
+            net.minecraft.core.SectionPos.blockToSectionCoord(xz.getZ()));
         int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, xz.getX(), xz.getZ());
         int minSafeY = Math.max(level.getMinBuildHeight() + 12, 64);
         int maxSafeY = level.getMaxBuildHeight() - 24;
@@ -393,6 +395,18 @@ public final class Chapter1SiteBuilder {
             ? Math.min(minSafeY, maxSafeY)
             : Math.clamp(y, level.getMinBuildHeight() + 8, maxSafeY);
         return new BlockPos(xz.getX(), clamped, xz.getZ());
+    }
+
+    private static void setSiteBlock(
+        ServerLevel level,
+        Chapter1WorldSites sites,
+        BlockPos pos,
+        BlockState state
+    ) {
+        level.setBlock(pos, state, Block.UPDATE_ALL);
+        if (!state.isAir()) {
+            sites.protectBlock(pos);
+        }
     }
 
     private static void placeFixture(
@@ -408,6 +422,7 @@ public final class Chapter1SiteBuilder {
 
     private static void fillBox(
         ServerLevel level,
+        Chapter1WorldSites sites,
         BlockPos min,
         BlockPos max,
         BlockState state
@@ -415,7 +430,7 @@ public final class Chapter1SiteBuilder {
         for (int x = min.getX(); x <= max.getX(); x++) {
             for (int y = min.getY(); y <= max.getY(); y++) {
                 for (int z = min.getZ(); z <= max.getZ(); z++) {
-                    level.setBlock(new BlockPos(x, y, z), state, Block.UPDATE_ALL);
+                    setSiteBlock(level, sites, new BlockPos(x, y, z), state);
                 }
             }
         }

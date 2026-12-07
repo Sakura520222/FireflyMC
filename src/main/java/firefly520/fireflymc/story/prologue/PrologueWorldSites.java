@@ -2,10 +2,12 @@ package firefly520.fireflymc.story.prologue;
 
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -46,6 +48,7 @@ public final class PrologueWorldSites extends SavedData {
         new EnumMap<>(PrologueFixtureRole.class);
     private final Map<BlockPos, PrologueFixtureRole> posToRole = new LinkedHashMap<>();
     private final Map<Integer, BlockPos> arenaSlots = new TreeMap<>();
+    private final Set<BlockPos> protectedBlocks = new HashSet<>();
 
     public PrologueWorldSites() {}
 
@@ -93,6 +96,11 @@ public final class PrologueWorldSites extends SavedData {
                 // Ignore malformed slot key.
             }
         }
+        if (tag.contains("protected_blocks")) {
+            for (long packed : tag.getLongArray("protected_blocks")) {
+                sites.protectedBlocks.add(BlockPos.of(packed));
+            }
+        }
         return sites;
     }
 
@@ -118,6 +126,14 @@ public final class PrologueWorldSites extends SavedData {
             slotsTag.put(Integer.toString(entry.getKey()), NbtUtils.writeBlockPos(entry.getValue()));
         }
         tag.put("arena_slots", slotsTag);
+        if (!protectedBlocks.isEmpty()) {
+            long[] packed = new long[protectedBlocks.size()];
+            int i = 0;
+            for (BlockPos pos : protectedBlocks) {
+                packed[i++] = pos.asLong();
+            }
+            tag.putLongArray("protected_blocks", packed);
+        }
         return tag;
     }
 
@@ -182,7 +198,52 @@ public final class PrologueWorldSites extends SavedData {
             posToRole.remove(previous);
         }
         posToRole.put(immutable, role);
+        if (role != PrologueFixtureRole.S3_WOOL_GAP_1 && role != PrologueFixtureRole.S3_WOOL_GAP_2) {
+            protectedBlocks.add(immutable);
+        }
         setDirty();
+    }
+
+    public void protectBlock(BlockPos pos) {
+        if (pos != null && protectedBlocks.add(pos.immutable())) {
+            setDirty();
+        }
+    }
+
+    public void unprotectBlock(BlockPos pos) {
+        if (pos != null && protectedBlocks.remove(pos.immutable())) {
+            setDirty();
+        }
+    }
+
+    public boolean isProtectedBlock(BlockPos pos) {
+        if (pos == null || !initialized) {
+            return false;
+        }
+        PrologueFixtureRole role = posToRole.get(pos);
+        if (role == PrologueFixtureRole.S3_WOOL_GAP_1 || role == PrologueFixtureRole.S3_WOOL_GAP_2) {
+            return false;
+        }
+        return role != null || protectedBlocks.contains(pos);
+    }
+
+    public boolean hasProtectedBlockNear(BlockPos center, int radius) {
+        if (!initialized || center == null) {
+            return false;
+        }
+        int r = Math.max(0, radius);
+        for (BlockPos pos : protectedBlocks) {
+            if (Math.abs(pos.getX() - center.getX()) <= r
+                && Math.abs(pos.getY() - center.getY()) <= r
+                && Math.abs(pos.getZ() - center.getZ()) <= r) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public Set<BlockPos> protectedBlocks() {
+        return Collections.unmodifiableSet(protectedBlocks);
     }
 
     public Optional<PrologueFixtureRole> roleAt(BlockPos pos) {
@@ -222,6 +283,7 @@ public final class PrologueWorldSites extends SavedData {
         roleToPos.clear();
         posToRole.clear();
         arenaSlots.clear();
+        protectedBlocks.clear();
         setDirty();
     }
 
