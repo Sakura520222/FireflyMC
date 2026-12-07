@@ -24,6 +24,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -238,8 +240,15 @@ public final class PrologueEncounterService {
             resumed = true;
         }
 
+        // Move player to arena entrance and register a standard post-teleport chunk ticket for Slot 1+
+        // so the boss spawn chunk is promoted to entity-ticking before spawning.
+        teleportPlayerToArenaEntrance(player, overworld, slotOrigin);
+        overworld.getChunkSource().addRegionTicket(
+            TicketType.POST_TELEPORT, new ChunkPos(bossSpawn), 2, player.getId());
+        overworld.getChunk(bossSpawn);
         if (!overworld.addFreshEntity(boss)) {
             releaseSlot(player.getUUID());
+            teleportPlayerToObservationDeck(player, sites);
             return false;
         }
 
@@ -254,8 +263,6 @@ public final class PrologueEncounterService {
             PrologueIds.ENCOUNTER_GATE_GUARDIAN,
             new StoryEncounterCheckpoint(PHASE_ACTIVE, boss.getHealth(), boss.getMaxHealth(), activeMeta)
         );
-
-        teleportPlayerToArenaEntrance(player, overworld, slotOrigin);
         if (resumed) {
             player.sendSystemMessage(Component.translatable(
                 "story.fireflymc.prologue.s4.encounter_resume",

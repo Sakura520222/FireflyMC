@@ -191,6 +191,7 @@ public final class StoryPrologueGameTests {
 
                 PrologueEncounterService.ActiveEncounter active =
                     runtime.encounters().activeEncounter(alpha.player.getUUID()).orElseThrow();
+                ensurePositionEntityLoaded(overworld, active.slotOrigin().offset(8, 1, 8), alpha.player.getId());
                 Entity rawBoss = overworld.getEntity(active.bossEntityId());
                 helper.assertTrue(rawBoss instanceof LivingEntity && rawBoss.isAlive(),
                     "Stage 4 encounter must spawn a live controlled guardian");
@@ -232,11 +233,15 @@ public final class StoryPrologueGameTests {
                 runPendingTasksAndFlush(server);
                 PrologueEncounterService.ActiveEncounter resumed =
                     runtime.encounters().activeEncounter(alpha.player.getUUID()).orElseThrow();
+                ensurePositionEntityLoaded(overworld, resumed.slotOrigin().offset(8, 1, 8), alpha.player.getId());
                 LivingEntity resumedBoss = (LivingEntity) overworld.getEntity(resumed.bossEntityId());
                 helper.assertTrue(resumedBoss != null && Math.abs(resumedBoss.getHealth() - damagedHp) < 0.5D,
                     "Re-entering encounter must restore saved boss HP checkpoint");
 
                 // Alpha defeats their guardian -> releases safety -> claims core!
+                // Clear any pre-existing non-boss item entities in the persistent test world before the kill.
+                overworld.getEntitiesOfClass(ItemEntity.class, resumedBoss.getBoundingBox().inflate(6.0D))
+                    .forEach(Entity::discard);
                 if (resumed.usedModBoss()) {
                     exposeWroughtnautBack(resumedBoss, alpha.player);
                 }
@@ -248,7 +253,8 @@ public final class StoryPrologueGameTests {
                     resumedBoss.getBoundingBox().inflate(6.0D)
                 );
                 helper.assertTrue(bossLoot.isEmpty(),
-                    "Controlled story guardian must not drop native farmable loot");
+                    "Controlled story guardian must not drop native farmable loot, found: "
+                        + bossLoot.stream().map(e -> e.getItem().toString()).toList());
                 interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_COMBAT_CORE_SAFETY);
                 interactAt(runtime, built, alpha.player, PrologueFixtureRole.S4_CORE_PEDESTAL_COMBAT);
                 runPendingTasksAndFlush(server);
@@ -282,6 +288,7 @@ public final class StoryPrologueGameTests {
             }
         } finally {
             PrologueRuntime.instance().encounters().clearAll();
+            releaseForcedTestChunks(server.overworld());
             sites.clear();
             server.setDifficulty(difficultyBefore, true);
             server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(spawningBefore, server);
@@ -409,6 +416,7 @@ public final class StoryPrologueGameTests {
             }
         } finally {
             PrologueRuntime.instance().encounters().clearAll();
+            releaseForcedTestChunks(server.overworld());
             sites.clear();
             server.setDifficulty(difficultyBefore, true);
             world.deserializeNBT(server.registryAccess(), worldBefore);
@@ -804,6 +812,7 @@ public final class StoryPrologueGameTests {
                     runtime.encounters().activeEncounter(alpha.player.getUUID()).orElseThrow();
                 BlockPos slot0Origin = enc1.slotOrigin();
                 BlockPos slot0Center = slot0Origin.offset(8, 1, 8);
+                ensurePositionEntityLoaded(overworld, slot0Center, alpha.player.getId());
                 BlockPos slot0Gate = PrologueSiteBuilder.arenaExitGateCenter(slot0Origin);
                 BlockPos slot0Lever = PrologueSiteBuilder.arenaRetreatLeverPos(slot0Origin);
 
@@ -816,7 +825,14 @@ public final class StoryPrologueGameTests {
                     "Sealed exit gate must block walking out while boss is alive");
 
                 LivingEntity boss1 = (LivingEntity) overworld.getEntity(enc1.bossEntityId());
-                helper.assertTrue(boss1 != null && boss1.isAlive(), "Slot 0 guardian spawned alive");
+                helper.assertTrue(boss1 != null && boss1.isAlive(),
+                    "Slot 0 guardian spawned alive (raw=" + boss1
+                        + ", alive=" + (boss1 != null && boss1.isAlive())
+                        + ", slot0=" + slot0Origin.toShortString()
+                        + ", player=" + alpha.player.blockPosition().toShortString()
+                        + ", ticking=" + overworld.isPositionEntityTicking(slot0Center)
+                        + ", diff=" + overworld.getDifficulty()
+                        + ", blockAtSpawn=" + overworld.getBlockState(slot0Center) + ")");
                 if (enc1.usedModBoss()) {
                     exposeWroughtnautBack(boss1, alpha.player);
                 }
@@ -893,6 +909,8 @@ public final class StoryPrologueGameTests {
                     runtime.encounters().activeEncounter(alpha.player.getUUID()).orElseThrow();
                 PrologueEncounterService.ActiveEncounter encBeta =
                     runtime.encounters().activeEncounter(beta.player.getUUID()).orElseThrow();
+                ensurePositionEntityLoaded(overworld, encAlpha.slotOrigin().offset(8, 1, 8), alpha.player.getId());
+                ensurePositionEntityLoaded(overworld, encBeta.slotOrigin().offset(8, 1, 8), beta.player.getId());
                 helper.assertTrue(encAlpha.slotIndex() != encBeta.slotIndex(),
                     "Concurrent players must occupy distinct arena slots");
                 BlockPos slot1Origin = encBeta.slotOrigin();
@@ -943,6 +961,7 @@ public final class StoryPrologueGameTests {
             }
         } finally {
             PrologueRuntime.instance().encounters().clearAll();
+            releaseForcedTestChunks(server.overworld());
             sites.clear();
             server.setDifficulty(difficultyBefore, true);
             server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(spawningBefore, server);
@@ -992,9 +1011,44 @@ public final class StoryPrologueGameTests {
         PrologueFixtureRole role
     ) {
         BlockPos pos = sites.posOf(role).orElseThrow();
-        player.teleportTo(player.server.overworld(), pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D,
+        ServerLevel overworld = player.server.overworld();
+        player.teleportTo(overworld, pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D,
             player.getYRot(), player.getXRot());
+        ensurePositionEntityLoaded(overworld, pos, player.getId());
         return runtime.interactFixture(player, role);
+    }
+
+    private static final java.util.Set<net.minecraft.world.level.ChunkPos> FORCED_TEST_CHUNKS =
+        new java.util.HashSet<>();
+
+    private static void ensurePositionEntityLoaded(ServerLevel level, BlockPos pos, int ticketId) {
+        if (level.isPositionEntityTicking(pos)) {
+            return;
+        }
+        net.minecraft.world.level.ChunkPos center = new net.minecraft.world.level.ChunkPos(pos);
+        if (FORCED_TEST_CHUNKS.add(center)) {
+            level.setChunkForced(center.x, center.z, true);
+        }
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                level.getChunk(center.x + dx, center.z + dz);
+            }
+        }
+        MinecraftServer server = level.getServer();
+        for (int i = 0; i < 16 && !level.isPositionEntityTicking(pos); i++) {
+            level.getChunkSource().tick(() -> true, false);
+            for (int k = 0; k < 64 && level.getChunkSource().pollTask(); k++) {}
+            net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
+            level.tick(() -> true);
+            for (int j = 0; j < 16 && server.pollTask(); j++) {}
+        }
+    }
+
+    private static void releaseForcedTestChunks(ServerLevel level) {
+        for (net.minecraft.world.level.ChunkPos chunkPos : FORCED_TEST_CHUNKS) {
+            level.setChunkForced(chunkPos.x, chunkPos.z, false);
+        }
+        FORCED_TEST_CHUNKS.clear();
     }
 
     private static void assertSymbolicBoardAndSignText(

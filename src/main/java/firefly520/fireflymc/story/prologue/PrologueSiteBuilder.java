@@ -26,6 +26,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -1386,22 +1387,25 @@ public final class PrologueSiteBuilder {
         int slotIndex,
         BlockPos origin
     ) {
-        // Silently clear any pre-existing levers/signs/lanterns before rebuilding walls so neighbor
-        // updates never pop items onto the arena floor.
-        for (int dx = 1; dx <= 15; dx++) {
-            for (int dy = 1; dy <= 7; dy++) {
-                for (int dz = 1; dz <= 15; dz++) {
-                    level.setBlock(origin.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(),
+        // Silently clear the full arena footprint (including block entities/containers) before
+        // rebuilding walls so overlapping old structures never pop books/doors/lanterns onto the floor.
+        for (int dx = 0; dx <= 16; dx++) {
+            for (int dy = 0; dy <= 8; dy++) {
+                for (int dz = 0; dz <= 16; dz++) {
+                    BlockPos clearPos = origin.offset(dx, dy, dz);
+                    level.removeBlockEntity(clearPos);
+                    level.setBlock(clearPos, Blocks.AIR.defaultBlockState(),
                         Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
                 }
             }
         }
-        // 17x9x17 stone-brick controlled arena with perimeter lighting
+        // 17x9x17 stone-brick controlled arena with ceiling-hung perimeter lighting (attached to y=8 ceiling)
         buildHollowRoom(level, sites, origin, 17, 9, 17, Blocks.DEEPSLATE_BRICKS.defaultBlockState());
-        setSiteBlock(level, sites, origin.offset(2, 5, 2), Blocks.LANTERN.defaultBlockState());
-        setSiteBlock(level, sites, origin.offset(14, 5, 2), Blocks.LANTERN.defaultBlockState());
-        setSiteBlock(level, sites, origin.offset(2, 5, 14), Blocks.LANTERN.defaultBlockState());
-        setSiteBlock(level, sites, origin.offset(14, 5, 14), Blocks.LANTERN.defaultBlockState());
+        BlockState hangingLantern = Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true);
+        setSiteBlock(level, sites, origin.offset(2, 7, 2), hangingLantern);
+        setSiteBlock(level, sites, origin.offset(14, 7, 2), hangingLantern);
+        setSiteBlock(level, sites, origin.offset(2, 7, 14), hangingLantern);
+        setSiteBlock(level, sites, origin.offset(14, 7, 14), hangingLantern);
 
         // Inside-arena retreat switch on north wall near player spawn (always reachable on all difficulties)
         BlockPos retreatPos = arenaRetreatLeverPos(origin);
