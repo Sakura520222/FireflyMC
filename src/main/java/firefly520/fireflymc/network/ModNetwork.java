@@ -22,6 +22,7 @@ public class ModNetwork {
 
     public static void registerPayloads(final RegisterPayloadHandlersEvent event) {
         firefly520.fireflymc.ai.network.AiNetworking.register(event);
+        firefly520.fireflymc.story.chapter1.network.Chapter1Networking.register(event);
         final PayloadRegistrar registrar = event.registrar(FireflyMCMod.MODID)
                 .versioned(NETWORK_VERSION);
 
