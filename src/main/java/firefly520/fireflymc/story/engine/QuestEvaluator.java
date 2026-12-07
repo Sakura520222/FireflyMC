@@ -311,7 +311,7 @@ public final class QuestEvaluator {
         return false;
     }
 
-    private static int counterThreshold(StoryCondition condition) {
+    public static int counterThreshold(StoryCondition condition) {
         if (condition instanceof ConditionTypes.PickupCondition pickup) {
             return pickup.count();
         }

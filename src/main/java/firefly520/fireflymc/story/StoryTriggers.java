@@ -1,7 +1,11 @@
 package firefly520.fireflymc.story;
 
+import firefly520.fireflymc.story.definition.QuestDefinition;
+import firefly520.fireflymc.story.definition.RequirementDefinition;
+import firefly520.fireflymc.story.definition.StoryDifficultyContext;
 import firefly520.fireflymc.story.engine.StoryEvent;
 import firefly520.fireflymc.story.engine.StoryEventType;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -21,6 +25,25 @@ import net.minecraft.server.level.ServerPlayer;
  */
 public final class StoryTriggers {
     private StoryTriggers() {}
+
+    public static StoryDifficultyContext currentDifficulty(MinecraftServer server) {
+        Objects.requireNonNull(server, "server");
+        return StoryEngine.instance().currentDifficulty(server);
+    }
+
+    public static List<RequirementDefinition> effectiveRequirements(
+        QuestDefinition quest,
+        MinecraftServer server
+    ) {
+        Objects.requireNonNull(quest, "quest");
+        Objects.requireNonNull(server, "server");
+        return quest.effectiveRequirements(currentDifficulty(server));
+    }
+
+    public static void notifyActiveProgress(ServerPlayer player) {
+        Objects.requireNonNull(player, "player");
+        StoryEngine.instance().notifyActiveProgress(player);
+    }
 
     public static void fireCustomEvent(
         MinecraftServer server,

@@ -9,14 +9,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.Event;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.DifficultyChangeEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 /**
  * Translates NeoForge game events into standardized story signals. This class deliberately has
@@ -59,6 +62,10 @@ public final class StoryGameEvents {
         void cleanup(P player);
 
         void tick(MinecraftServer server);
+
+        default void onDifficultyChangeSignal() {}
+
+        default void syncDifficulty(MinecraftServer server) {}
     }
 
     public static void registerProduction(GameplayTarget<ServerPlayer> target) {
@@ -135,6 +142,8 @@ public final class StoryGameEvents {
             registrar.addListener(PlayerEvent.PlayerRespawnEvent.class,
                 StoryGameEvents::onPlayerRespawnEvent);
             registrar.addListener(ServerTickEvent.Post.class, StoryGameEvents::onServerTickEvent);
+            registrar.addListener(DifficultyChangeEvent.class,
+                StoryGameEvents::onDifficultyChangeEvent);
         } catch (RuntimeException exception) {
             // Registration is intentionally not rolled back. The flag remains set so a retry
             // cannot silently duplicate the listeners that were installed before the failure.
@@ -253,6 +262,9 @@ public final class StoryGameEvents {
         }
         dimensionEvent(event.getTo().location())
             .ifPresent(storyEvent -> productionTarget.dispatch(player, storyEvent));
+        if (productionTarget.sessionOpen(player)) {
+            productionTarget.reconcile(player);
+        }
     }
 
     private static void onAdvancementEarned(AdvancementEvent.AdvancementEarnEvent event) {
@@ -290,6 +302,26 @@ public final class StoryGameEvents {
 
     private static void onServerTickEvent(ServerTickEvent.Post event) {
         productionTarget.tick(event.getServer());
+    }
+
+    private static void onDifficultyChangeEvent(DifficultyChangeEvent event) {
+        GameplayTarget<ServerPlayer> target = productionTarget;
+        if (target == null) {
+            return;
+        }
+        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        if (server == null || !server.isSameThread()) {
+            return;
+        }
+        target.onDifficultyChangeSignal();
+        // DifficultyChangeEvent fires inside LevelSettings.withDifficulty before PrimaryLevelData
+        // stores the new difficulty; queue a TickTask so syncDifficulty runs right after return.
+        server.tell(new TickTask(server.getTickCount(), () -> {
+            GameplayTarget<ServerPlayer> current = productionTarget;
+            if (current != null && !server.isStopped()) {
+                current.syncDifficulty(server);
+            }
+        }));
     }
 
 }

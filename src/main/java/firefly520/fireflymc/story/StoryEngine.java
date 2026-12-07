@@ -8,8 +8,10 @@ import firefly520.fireflymc.story.action.ActionTypes;
 import firefly520.fireflymc.story.condition.StoryCondition;
 import firefly520.fireflymc.story.definition.QuestDefinition;
 import firefly520.fireflymc.story.definition.RequirementDefinition;
+import firefly520.fireflymc.story.definition.StoryDifficultyContext;
 import firefly520.fireflymc.story.engine.ContinuousWatchSet;
 import firefly520.fireflymc.story.engine.QuestEvaluator;
+import firefly520.fireflymc.story.engine.StoryDifficultyMessenger;
 import firefly520.fireflymc.story.engine.StoryEvent;
 import firefly520.fireflymc.story.engine.StoryEventType;
 import firefly520.fireflymc.story.engine.StoryRuntimeSnapshot;
@@ -56,6 +58,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 /**
@@ -85,6 +88,8 @@ public final class StoryEngine {
     private boolean activeTransactionPlayerMutated;
     private boolean activeTransactionWorldMutated;
     private final Deque<PendingEvent> pendingEvents = new ArrayDeque<>();
+    private StoryDifficultyContext lastDifficultyContext;
+    private final AtomicBoolean pendingDifficultySync = new AtomicBoolean();
 
     StoryEngine() {}
 
@@ -150,13 +155,27 @@ public final class StoryEngine {
 
     private static void onServerStarted(ServerStartedEvent event) {
         Objects.requireNonNull(event, "event");
-        requireServerThread(event.getServer()::isSameThread);
-        instance().onServerStarted(StorySyncService.isInstalled());
+        MinecraftServer server = event.getServer();
+        requireServerThread(server::isSameThread);
+        instance().onServerStarted(
+            StorySyncService.isInstalled(),
+            StoryDifficultyContext.fromServer(server)
+        );
     }
 
     void onServerStarted(boolean storySyncInstalled) {
+        onServerStarted(storySyncInstalled, null);
+    }
+
+    void onServerStarted(
+        boolean storySyncInstalled,
+        @Nullable StoryDifficultyContext initialDifficulty
+    ) {
         if (storySyncInstalled) {
             setSyncSink(StorySyncService.instance());
+        }
+        if (initialDifficulty != null) {
+            lastDifficultyContext = initialDifficulty;
         }
     }
 
@@ -184,8 +203,38 @@ public final class StoryEngine {
         Consumer<P> markPlayerDirty,
         Runnable markWorldDirty,
         BooleanSupplier onServerThread,
-        boolean sessionOpen
+        boolean sessionOpen,
+        StoryDifficultyContext difficultyContext
     ) {
+        public StoryCommandContext(
+            UUID playerId,
+            P player,
+            StoryProgress progress,
+            WorldStoryState world,
+            StoryRuntimeSnapshot snapshot,
+            QuestEvaluator.CurrentState currentState,
+            ActionExecutor.Effects<? super P> effects,
+            Consumer<P> markPlayerDirty,
+            Runnable markWorldDirty,
+            BooleanSupplier onServerThread,
+            boolean sessionOpen
+        ) {
+            this(
+                playerId,
+                player,
+                progress,
+                world,
+                snapshot,
+                currentState,
+                effects,
+                markPlayerDirty,
+                markWorldDirty,
+                onServerThread,
+                sessionOpen,
+                StoryDifficultyContext.DEFAULT
+            );
+        }
+
         public StoryCommandContext {
             Objects.requireNonNull(playerId, "playerId");
             Objects.requireNonNull(player, "player");
@@ -197,6 +246,7 @@ public final class StoryEngine {
             Objects.requireNonNull(markPlayerDirty, "markPlayerDirty");
             Objects.requireNonNull(markWorldDirty, "markWorldDirty");
             Objects.requireNonNull(onServerThread, "onServerThread");
+            Objects.requireNonNull(difficultyContext, "difficultyContext");
             // A context is an explicit capability; false is a valid, tested state.
         }
 
@@ -212,7 +262,8 @@ public final class StoryEngine {
                 markPlayerDirty,
                 markWorldDirty,
                 onServerThread,
-                true
+                true,
+                difficultyContext
             );
         }
     }
@@ -320,10 +371,12 @@ public final class StoryEngine {
             return CommandResult.UNCHANGED;
         }
 
+        Set<ResourceLocation> activeBefore = Set.copyOf(context.progress().activeQuests());
         context.effects().unlockQuest(context.player(), quest);
         context.markPlayerDirty().accept(context.player());
         activateWatch(context.transaction(), quest);
-        runTransaction(context.transaction(), Set.of(quest), true);
+        runTransaction(context.transaction(), Set.of(quest), true, false);
+        notifyNewlyActivatedQuests(context.transaction(), activeBefore);
         return CommandResult.PERFORMED;
     }
 
@@ -420,9 +473,7 @@ public final class StoryEngine {
         if (definition == null) {
             return CommandResult.UNKNOWN;
         }
-        RequirementDefinition requirement = definition.requirements().stream()
-            .filter(candidate -> candidate.id().equals(requirementId))
-            .findFirst()
+        RequirementDefinition requirement = definition.findRequirement(requirementId)
             .orElse(null);
         if (requirement == null) {
             return CommandResult.UNKNOWN;
@@ -456,8 +507,12 @@ public final class StoryEngine {
         }
         cleanupPlayer(context.playerId(), context.onServerThread());
         context.progress().clearAndBootstrap(context.snapshot());
-        watches(context.playerId())
-            .rebuild(context.playerId(), context.snapshot(), context.progress());
+        watches(context.playerId()).rebuild(
+            context.playerId(),
+            context.snapshot(),
+            context.progress(),
+            context.difficultyContext()
+        );
         runTransaction(context.transaction(), context.progress().activeQuests(), true);
         return CommandResult.PERFORMED;
     }
@@ -517,7 +572,8 @@ public final class StoryEngine {
                     1,
                     Map.of()
                 ),
-                context.currentState()
+                context.currentState(),
+                context.difficultyContext()
             );
         } catch (RuntimeException exception) {
             if (!progressBefore.equals(ProgressFingerprint.of(context.progress()))) {
@@ -651,30 +707,106 @@ public final class StoryEngine {
         pendingEvents.removeIf(pending -> pending.playerId().equals(playerId));
     }
 
+    StoryDifficultyContext currentDifficulty(MinecraftServer server) {
+        Objects.requireNonNull(server, "server");
+        return StoryDifficultyContext.fromServer(server);
+    }
+
+    void notifyActiveProgress(ServerPlayer player) {
+        Objects.requireNonNull(player, "player");
+        requireServerThread(player.server);
+        if (!storyEnabled) {
+            return;
+        }
+        TransactionContext<ServerPlayer> context = productionContext(player);
+        if (!context.sessionOpen()) {
+            return;
+        }
+        StoryDifficultyMessenger.sendActiveSummary(
+            StoryDifficultyMessenger.PromptReason.STATUS,
+            context.progress(),
+            context.world(),
+            context.snapshot(),
+            context.currentState(),
+            context.difficultyContext(),
+            message -> context.effects().sendMessage(context.player(), message)
+        );
+    }
+
+    void onDifficultyChangeSignal() {
+        pendingDifficultySync.set(true);
+    }
+
+    void syncDifficulty(MinecraftServer server) {
+        Objects.requireNonNull(server, "server");
+        requireServerThread(server);
+        StoryDifficultyContext current = StoryDifficultyContext.fromServer(server);
+        StoryDifficultyContext previous = lastDifficultyContext;
+        pendingDifficultySync.set(false);
+        if (previous == null) {
+            lastDifficultyContext = current;
+            return;
+        }
+        if (previous.equals(current)) {
+            return;
+        }
+        lastDifficultyContext = current;
+        NeoForge.EVENT_BUS.post(new StoryDifficultyChangeEvent(server, previous, current));
+        if (!storyEnabled) {
+            markAllPlayersForReconcile();
+            return;
+        }
+        applyDifficultyChange(openProductionContexts(server, current));
+    }
+
     public void onServerTick(MinecraftServer server) {
         Objects.requireNonNull(server, "server");
         requireServerThread(server);
-        List<TransactionContext<ServerPlayer>> players = new ArrayList<>();
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            TransactionContext<ServerPlayer> context = productionContext(player);
-            if (context.sessionOpen()) {
-                players.add(context);
-            }
-        }
+        syncDifficulty(server);
+        StoryDifficultyContext currentDifficulty = StoryDifficultyContext.fromServer(server);
+        List<TransactionContext<ServerPlayer>> players = openProductionContexts(server, currentDifficulty);
         SyncSink currentSink = syncSink;
         onServerTick(new TickContext<>(
             server::isSameThread,
             server.getTickCount(),
             players,
             playerId -> server.getPlayerList().getPlayer(playerId),
-            currentSink::markDirty
+            currentSink::markDirty,
+            currentDifficulty
         ));
+    }
+
+    private List<TransactionContext<ServerPlayer>> openProductionContexts(
+        MinecraftServer server,
+        StoryDifficultyContext difficulty
+    ) {
+        List<TransactionContext<ServerPlayer>> players = new ArrayList<>();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            TransactionContext<ServerPlayer> context = productionContext(player, difficulty);
+            if (context.sessionOpen()) {
+                players.add(context);
+            }
+        }
+        return players;
     }
 
     <P> void onServerTick(TickContext<P> tick) {
         Objects.requireNonNull(tick, "tick");
         requireServerThread(tick.onServerThread());
         try {
+            StoryDifficultyContext tickDifficulty = tick.difficultyContext();
+            if (lastDifficultyContext == null) {
+                lastDifficultyContext = tickDifficulty;
+            } else if (!lastDifficultyContext.equals(tickDifficulty)) {
+                lastDifficultyContext = tickDifficulty;
+                pendingDifficultySync.set(false);
+                if (!storyEnabled) {
+                    markAllPlayersForReconcile();
+                } else {
+                    applyDifficultyChange(
+                        tick.players().stream().filter(TransactionContext::sessionOpen).toList());
+                }
+            }
             drainPendingEvents(tick);
             if (consumePendingReconcile()) {
                 for (TransactionContext<P> player : tick.players()) {
@@ -726,6 +858,8 @@ public final class StoryEngine {
         storyEnabled = true;
         worldDirty = false;
         pendingReconcile.set(false);
+        pendingDifficultySync.set(false);
+        lastDifficultyContext = null;
         syncSink = player -> {};
     }
 
@@ -744,7 +878,8 @@ public final class StoryEngine {
         Consumer<P> markPlayerDirty,
         Runnable markWorldDirty,
         BooleanSupplier onServerThread,
-        boolean sessionOpen
+        boolean sessionOpen,
+        StoryDifficultyContext difficultyContext
     ) {
         TransactionContext(
             UUID playerId,
@@ -759,18 +894,48 @@ public final class StoryEngine {
             BooleanSupplier onServerThread
         ) {
             this(
-            playerId,
-            player,
-            progress,
-            world,
-            snapshot,
-            currentState,
-            effects,
-            markPlayerDirty,
-            markWorldDirty,
-            onServerThread,
-            true
-        );
+                playerId,
+                player,
+                progress,
+                world,
+                snapshot,
+                currentState,
+                effects,
+                markPlayerDirty,
+                markWorldDirty,
+                onServerThread,
+                true,
+                StoryDifficultyContext.DEFAULT
+            );
+        }
+
+        TransactionContext(
+            UUID playerId,
+            P player,
+            StoryProgress progress,
+            WorldStoryState world,
+            StoryRuntimeSnapshot snapshot,
+            QuestEvaluator.CurrentState currentState,
+            ActionExecutor.Effects<? super P> effects,
+            Consumer<P> markPlayerDirty,
+            Runnable markWorldDirty,
+            BooleanSupplier onServerThread,
+            boolean sessionOpen
+        ) {
+            this(
+                playerId,
+                player,
+                progress,
+                world,
+                snapshot,
+                currentState,
+                effects,
+                markPlayerDirty,
+                markWorldDirty,
+                onServerThread,
+                sessionOpen,
+                StoryDifficultyContext.DEFAULT
+            );
         }
 
         TransactionContext {
@@ -784,6 +949,7 @@ public final class StoryEngine {
             Objects.requireNonNull(markPlayerDirty, "markPlayerDirty");
             Objects.requireNonNull(markWorldDirty, "markWorldDirty");
             Objects.requireNonNull(onServerThread, "onServerThread");
+            Objects.requireNonNull(difficultyContext, "difficultyContext");
         }
     }
 
@@ -792,13 +958,32 @@ public final class StoryEngine {
         long serverTick,
         List<TransactionContext<P>> players,
         Function<UUID, P> playerById,
-        Consumer<P> markDirty
+        Consumer<P> markDirty,
+        StoryDifficultyContext difficultyContext
     ) {
+        TickContext(
+            BooleanSupplier onServerThread,
+            long serverTick,
+            List<TransactionContext<P>> players,
+            Function<UUID, P> playerById,
+            Consumer<P> markDirty
+        ) {
+            this(
+                onServerThread,
+                serverTick,
+                players,
+                playerById,
+                markDirty,
+                StoryDifficultyContext.DEFAULT
+            );
+        }
+
         TickContext {
             Objects.requireNonNull(onServerThread, "onServerThread");
             Objects.requireNonNull(players, "players");
             Objects.requireNonNull(playerById, "playerById");
             Objects.requireNonNull(markDirty, "markDirty");
+            Objects.requireNonNull(difficultyContext, "difficultyContext");
             players = List.copyOf(players);
         }
     }
@@ -847,8 +1032,12 @@ public final class StoryEngine {
                 ProgressFingerprint before = ProgressFingerprint.of(context.progress());
                 try {
                     evaluator.onEvent(
-                        context.progress(), context.world(), context.snapshot(), event,
-                        context.currentState()
+                        context.progress(),
+                        context.world(),
+                        context.snapshot(),
+                        event,
+                        context.currentState(),
+                        context.difficultyContext()
                     ).forEach(activeTransactionQueue::enqueue);
                 } finally {
                     if (!before.equals(ProgressFingerprint.of(context.progress()))) {
@@ -869,7 +1058,8 @@ public final class StoryEngine {
                 context.world(),
                 context.snapshot(),
                 event,
-                context.currentState()
+                context.currentState(),
+                context.difficultyContext()
             );
         } catch (RuntimeException exception) {
             if (!before.equals(ProgressFingerprint.of(context.progress()))) {
@@ -880,7 +1070,40 @@ public final class StoryEngine {
         runTransaction(context, evaluated, !before.equals(ProgressFingerprint.of(context.progress())));
     }
 
+    private <P> void applyDifficultyChange(List<TransactionContext<P>> openPlayers) {
+        for (TransactionContext<P> playerContext : openPlayers) {
+            try {
+                reconcileTransaction(playerContext, false);
+                if (storyEnabled && !playerContext.progress().activeQuests().isEmpty()) {
+                    StoryDifficultyMessenger.sendActiveSummary(
+                        StoryDifficultyMessenger.PromptReason.ONLINE_CHANGE,
+                        playerContext.progress(),
+                        playerContext.world(),
+                        playerContext.snapshot(),
+                        playerContext.currentState(),
+                        playerContext.difficultyContext(),
+                        message -> playerContext.effects().sendMessage(playerContext.player(), message)
+                    );
+                }
+            } catch (RuntimeException exception) {
+                LOGGER.error(
+                    "Story difficulty sync failed for player={}; revision={}",
+                    playerContext.playerId(),
+                    playerContext.snapshot().revision(),
+                    exception
+                );
+            }
+        }
+    }
+
     void reconcileTransaction(TransactionContext<?> context) {
+        reconcileTransaction(context, true);
+    }
+
+    private <P> void reconcileTransaction(
+        TransactionContext<P> context,
+        boolean notifyOfflineDrift
+    ) {
         Objects.requireNonNull(context, "context");
         if (!storyEnabled) {
             return;
@@ -892,6 +1115,14 @@ public final class StoryEngine {
         StoryProgress progress = context.progress();
         StoryRuntimeSnapshot currentSnapshot = context.snapshot();
         ProgressFingerprint before = ProgressFingerprint.of(progress);
+        Set<ResourceLocation> activeBefore = Set.copyOf(progress.activeQuests());
+        Optional<String> previousDifficultyKey = progress.lastDifficultyKey();
+        String currentDifficultyKey = context.difficultyContext().storageKey();
+        boolean difficultyDriftedWhileOffline = notifyOfflineDrift
+            && previousDifficultyKey.isPresent()
+            && !previousDifficultyKey.get().equals(currentDifficultyKey);
+        boolean difficultyKeyChanged = !currentSnapshot.quests().isEmpty()
+            && progress.setLastDifficultyKey(currentDifficultyKey);
         progress.reconcile(currentSnapshot);
         for (ResourceLocation initial : currentSnapshot.graph().initialQuests()) {
             if (currentSnapshot.quests().containsKey(initial)
@@ -899,13 +1130,31 @@ public final class StoryEngine {
                 progress.activate(initial);
             }
         }
-        watches(context.playerId())
-            .rebuild(context.playerId(), currentSnapshot, progress);
+        watches(context.playerId()).rebuild(
+            context.playerId(),
+            currentSnapshot,
+            progress,
+            context.difficultyContext()
+        );
         runTransaction(
             context,
             progress.activeQuests(),
-            !before.equals(ProgressFingerprint.of(progress))
+            difficultyKeyChanged || !before.equals(ProgressFingerprint.of(progress)),
+            false
         );
+        if (difficultyDriftedWhileOffline && !progress.activeQuests().isEmpty()) {
+            StoryDifficultyMessenger.sendActiveSummary(
+                StoryDifficultyMessenger.PromptReason.OFFLINE_CHANGE,
+                progress,
+                context.world(),
+                currentSnapshot,
+                context.currentState(),
+                context.difficultyContext(),
+                message -> context.effects().sendMessage(context.player(), message)
+            );
+        } else if (notifyOfflineDrift) {
+            notifyNewlyActivatedQuests(context, activeBefore);
+        }
     }
 
     private <P> void drainPendingEvents(TickContext<P> tick) {
@@ -933,6 +1182,15 @@ public final class StoryEngine {
         Iterable<ResourceLocation> candidates,
         boolean progressAlreadyMutated
     ) {
+        runTransaction(context, candidates, progressAlreadyMutated, true);
+    }
+
+    private <P> void runTransaction(
+        TransactionContext<P> context,
+        Iterable<ResourceLocation> candidates,
+        boolean progressAlreadyMutated,
+        boolean notifyNewDifficultyQuests
+    ) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(candidates, "candidates");
         if (!storyEnabled) {
@@ -949,12 +1207,15 @@ public final class StoryEngine {
             processQuest(context, questId, workQueue));
         work.forEach(queue::enqueue);
         ProgressFingerprint before = ProgressFingerprint.of(context.progress());
+        Set<ResourceLocation> activeBefore = Set.copyOf(context.progress().activeQuests());
+        boolean drained = false;
         activeTransactionPlayer = context.playerId();
         activeTransactionQueue = queue;
         activeTransactionPlayerMutated = progressAlreadyMutated;
         activeTransactionWorldMutated = false;
         try {
-            if (!queue.drain()) {
+            drained = queue.drain();
+            if (!drained) {
                 LOGGER.error(
                     "Story transaction aborted after {} work items; player={} revision={}",
                     TransitionQueue.MAX_WORK_ITEMS_PER_TRANSACTION,
@@ -975,6 +1236,31 @@ public final class StoryEngine {
             }
             if (worldMutated) {
                 context.markWorldDirty().run();
+            }
+        }
+        if (drained && notifyNewDifficultyQuests) {
+            notifyNewlyActivatedQuests(context, activeBefore);
+        }
+    }
+
+    private <P> void notifyNewlyActivatedQuests(
+        TransactionContext<P> context,
+        Set<ResourceLocation> activeBefore
+    ) {
+        for (ResourceLocation activeId : context.progress().activeQuests()) {
+            if (activeBefore.contains(activeId)) {
+                continue;
+            }
+            QuestDefinition quest = context.snapshot().quests().get(activeId);
+            if (quest != null && quest.hasDifficultyVariants()) {
+                StoryDifficultyMessenger.sendQuestActivatedPrompt(
+                    quest,
+                    context.progress(),
+                    context.world(),
+                    context.currentState(),
+                    context.difficultyContext(),
+                    message -> context.effects().sendMessage(context.player(), message)
+                );
             }
         }
     }
@@ -1001,7 +1287,8 @@ public final class StoryEngine {
                 quest,
                 context.progress(),
                 context.world(),
-                context.currentState()
+                context.currentState(),
+                context.difficultyContext()
             )) {
                 return;
             }
@@ -1170,6 +1457,13 @@ public final class StoryEngine {
     }
 
     private TransactionContext<ServerPlayer> productionContext(ServerPlayer player) {
+        return productionContext(player, StoryDifficultyContext.fromServer(player.server));
+    }
+
+    private TransactionContext<ServerPlayer> productionContext(
+        ServerPlayer player,
+        StoryDifficultyContext difficultyContext
+    ) {
         StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
         WorldStoryState world = WorldStoryState.get(player.server);
         UUID playerId = player.getUUID();
@@ -1184,7 +1478,8 @@ public final class StoryEngine {
             ignored -> dirtyPlayers.add(playerId),
             () -> worldDirty = true,
             player.server::isSameThread,
-            sessionOpen.test(player)
+            sessionOpen.test(player),
+            difficultyContext
         );
     }
 
@@ -1203,7 +1498,8 @@ public final class StoryEngine {
             context.markPlayerDirty(),
             context.markWorldDirty(),
             context.onServerThread(),
-            sessionOpen.test(player)
+            sessionOpen.test(player),
+            context.difficultyContext()
         );
     }
 
@@ -1313,8 +1609,13 @@ public final class StoryEngine {
     }
 
     void activateWatch(TransactionContext<?> context, ResourceLocation questId) {
-        watches(context.playerId())
-            .activate(context.playerId(), questId, context.snapshot(), context.progress());
+        watches(context.playerId()).activate(
+            context.playerId(),
+            questId,
+            context.snapshot(),
+            context.progress(),
+            context.difficultyContext()
+        );
     }
 
     private ContinuousWatchSet watches(UUID playerId) {
@@ -1502,6 +1803,16 @@ public final class StoryEngine {
         @Override
         public void tick(MinecraftServer server) {
             instance().onServerTick(server);
+        }
+
+        @Override
+        public void onDifficultyChangeSignal() {
+            instance().onDifficultyChangeSignal();
+        }
+
+        @Override
+        public void syncDifficulty(MinecraftServer server) {
+            instance().syncDifficulty(server);
         }
     }
 }

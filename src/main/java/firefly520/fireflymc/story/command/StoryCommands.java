@@ -14,8 +14,12 @@ import firefly520.fireflymc.ServerConfig;
 import firefly520.fireflymc.story.adapter.StorySessionGate;
 import firefly520.fireflymc.story.action.ActionExecutor;
 import firefly520.fireflymc.story.action.ActionTypes;
+import firefly520.fireflymc.story.condition.ConditionPersistence;
 import firefly520.fireflymc.story.condition.StoryCondition;
 import firefly520.fireflymc.story.definition.QuestDefinition;
+import firefly520.fireflymc.story.definition.RequirementDefinition;
+import firefly520.fireflymc.story.definition.StoryDifficultyContext;
+import firefly520.fireflymc.story.engine.QuestEvaluator;
 import firefly520.fireflymc.story.engine.StoryEventType;
 import firefly520.fireflymc.story.engine.StoryRuntimeSnapshot;
 import firefly520.fireflymc.story.progress.RequirementProgressKey;
@@ -794,10 +798,8 @@ public final class StoryCommands {
             if (quest == null) {
                 return Optional.empty();
             }
-            return quest.requirements().stream()
-                .filter(requirement -> requirement.id().equals(requirementId))
-                .map(firefly520.fireflymc.story.definition.RequirementDefinition::stateVersion)
-                .findFirst();
+            return quest.findRequirement(requirementId)
+                .map(RequirementDefinition::stateVersion);
         }
 
         @Override
@@ -810,8 +812,25 @@ public final class StoryCommands {
             }
             StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
             WorldStoryState world = WorldStoryState.get(player.server);
-            StatusView progressView = statusView(progress, world, engine.snapshot());
+            StoryRuntimeSnapshot currentSnapshot = engine.snapshot();
+            StoryDifficultyContext difficulty = StoryDifficultyContext.fromServer(player.server);
+            StatusView progressView = statusView(progress, world, currentSnapshot);
             List<String> lines = new ArrayList<>(progressView.lines());
+            lines.add("difficulty=" + difficulty.storageKey()
+                + " (mob_spawning=" + difficulty.mobSpawningEnabled() + ")");
+            progress.activeQuests().stream()
+                .sorted(Comparator.comparing(ResourceLocation::toString))
+                .forEach(questId -> {
+                    QuestDefinition quest = currentSnapshot.quests().get(questId);
+                    if (quest == null) {
+                        return;
+                    }
+                    List<String> reqSummaries = quest.effectiveRequirements(difficulty).stream()
+                        .map(req -> formatStatusRequirement(questId, req, progress))
+                        .toList();
+                    lines.add("active_requirements[" + questId + "]=["
+                        + String.join(", ", reqSummaries) + "]");
+                });
             StorySessionGate.BlockReason reason = StorySessionGate.blockingReason(player);
             lines.add("story_enabled=" + ServerConfig.SERVER.storyEnabled.get());
             lines.add("session_open=" + (reason == StorySessionGate.BlockReason.NONE));
@@ -820,6 +839,23 @@ public final class StoryCommands {
                 lines.add("resume=/fireflymc rules");
             }
             return new StatusView(progressView.revision(), lines);
+        }
+
+        private static String formatStatusRequirement(
+            ResourceLocation questId,
+            RequirementDefinition req,
+            StoryProgress progress
+        ) {
+            RequirementProgressKey key = new RequirementProgressKey(
+                questId, req.id(), req.stateVersion());
+            if (req.condition().persistence() == ConditionPersistence.COUNTER) {
+                return req.id() + ":" + progress.counter(key) + "/"
+                    + QuestEvaluator.counterThreshold(req.condition());
+            }
+            if (req.condition().persistence() == ConditionPersistence.STICKY) {
+                return req.id() + ":" + (progress.isSatisfied(key) ? "satisfied" : "pending");
+            }
+            return req.id() + ":dynamic";
         }
 
         static StatusView statusView(

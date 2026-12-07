@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.Event;
+import net.neoforged.neoforge.event.DifficultyChangeEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
@@ -196,7 +197,8 @@ class StoryGameEventsTest {
                 PlayerEvent.PlayerLoggedInEvent.class,
                 PlayerEvent.PlayerLoggedOutEvent.class,
                 PlayerEvent.PlayerRespawnEvent.class,
-                ServerTickEvent.Post.class),
+                ServerTickEvent.Post.class,
+                DifficultyChangeEvent.class),
             eventTypes);
         assertTrue(registered.get());
     }
