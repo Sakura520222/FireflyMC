@@ -2,8 +2,9 @@
   "chapter": "fireflymc:prologue",
   "title": {"translate": "story.fireflymc.prologue.find_memory"},
   "description": [{"translate": "story.fireflymc.prologue.find_memory.hint"}],
+  "icon": "minecraft:echo_shard",
   "requirements": [
-    {"id": "memory", "state_version": 1, "type": "fireflymc:pickup", "item": "minecraft:echo_shard", "count": 1}
+    {"id": "memory", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.find_memory.shard"}, "type": "fireflymc:pickup", "item": "minecraft:echo_shard", "count": 1}
   ],
   "on_complete": [
     {"type": "fireflymc:set_flag", "flag": "prologue.heard_voice", "value": true, "scope": "player"},

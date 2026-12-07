@@ -62,7 +62,7 @@ class StoryDifficultyFixtureTest {
 
         assertTrue(prepared.chapters().containsKey(ResourceLocation.parse("fireflymc:prologue")));
         assertTrue(prepared.chapters().containsKey(ResourceLocation.parse("fireflymc:diff_test")));
-        assertEquals(9, prepared.quests().size());
+        assertEquals(12, prepared.quests().size());
 
         QuestDefinition trial = prepared.quests().get(TRIAL);
         QuestDefinition aftermath = prepared.quests().get(AFTERMATH);

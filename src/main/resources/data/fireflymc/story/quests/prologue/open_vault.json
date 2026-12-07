@@ -1,0 +1,46 @@
+{
+  "chapter": "fireflymc:prologue",
+  "title": {"translate": "story.fireflymc.prologue.open_vault"},
+  "description": [{"translate": "story.fireflymc.prologue.open_vault.desc"}],
+  "icon": "minecraft:rail",
+  "requirements": [],
+  "difficulty_hints": {
+    "peaceful": {"translate": "story.fireflymc.prologue.open_vault.hint.peaceful"},
+    "easy": {"translate": "story.fireflymc.prologue.open_vault.hint.easy"},
+    "normal": {"translate": "story.fireflymc.prologue.open_vault.hint.normal"},
+    "hard": {"translate": "story.fireflymc.prologue.open_vault.hint.hard"}
+  },
+  "difficulty_requirements": {
+    "peaceful": [
+      {"id": "read_workbench_plan", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.workbench"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_read_workbench", "count": 1},
+      {"id": "restore_return_pulley", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.pulley"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_return_pulley", "count": 1},
+      {"id": "unlock_echo_vault", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.vault"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_open_vault", "count": 1}
+    ],
+    "easy": [
+      {"id": "read_workbench_plan", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.workbench"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_read_workbench", "count": 1},
+      {"id": "inspect_brake_east", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.brake_east"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_brake_east", "count": 1},
+      {"id": "restore_return_pulley", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.pulley"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_return_pulley", "count": 1},
+      {"id": "unlock_echo_vault", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.vault"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_open_vault", "count": 1}
+    ],
+    "normal": [
+      {"id": "read_workbench_plan", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.workbench"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_read_workbench", "count": 1},
+      {"id": "inspect_brake_east", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.brake_east"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_brake_east", "count": 1},
+      {"id": "inspect_brake_west", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.brake_west"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_brake_west", "count": 1},
+      {"id": "restore_return_pulley", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.pulley"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_return_pulley", "count": 1},
+      {"id": "unlock_echo_vault", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.vault"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_open_vault", "count": 1}
+    ],
+    "hard": [
+      {"id": "read_workbench_plan", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.workbench"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_read_workbench", "count": 1},
+      {"id": "inspect_brake_east", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.brake_east"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_brake_east", "count": 1},
+      {"id": "inspect_brake_west", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.brake_west"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_brake_west", "count": 1},
+      {"id": "confirm_broken_spur", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.broken_spur"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_confirm_broken_spur", "count": 1},
+      {"id": "restore_return_pulley", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.pulley"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_return_pulley", "count": 1},
+      {"id": "unlock_echo_vault", "state_version": 1, "label": {"translate": "story.fireflymc.prologue.req.s2.vault"}, "type": "fireflymc:custom_event", "event": "fireflymc:prologue/s2_open_vault", "count": 1}
+    ]
+  },
+  "on_complete": [
+    {"type": "fireflymc:set_flag", "flag": "prologue.vault_opened", "value": true, "scope": "player"},
+    {"type": "fireflymc:send_message", "text": {"translate": "story.fireflymc.prologue.open_vault.done"}},
+    {"type": "fireflymc:unlock_quest", "quest": "fireflymc:prologue/find_memory"}
+  ]
+}
