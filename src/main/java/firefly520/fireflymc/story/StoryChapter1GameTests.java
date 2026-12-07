@@ -1,6 +1,7 @@
 package firefly520.fireflymc.story;
 
 import com.mojang.authlib.GameProfile;
+import firefly520.fireflymc.ServerConfig;
 import firefly520.fireflymc.network.ModPayloadHandler;
 import firefly520.fireflymc.story.adapter.StoryGameEvents;
 import firefly520.fireflymc.story.chapter1.Chapter1DialogueService;
@@ -9,6 +10,7 @@ import firefly520.fireflymc.story.chapter1.Chapter1Ids;
 import firefly520.fireflymc.story.chapter1.Chapter1RelayService;
 import firefly520.fireflymc.story.chapter1.Chapter1Runtime;
 import firefly520.fireflymc.story.chapter1.Chapter1WorldSites;
+import firefly520.fireflymc.story.chapter1.Chapter1YsmModelExtractor;
 import firefly520.fireflymc.story.chapter1.FireflyNpcService;
 import firefly520.fireflymc.story.chapter1.network.Chapter1DialogueOpenPayload;
 import firefly520.fireflymc.story.progress.QuestState;
@@ -18,6 +20,12 @@ import firefly520.fireflymc.story.progress.WorldStoryState;
 import firefly520.fireflymc.story.prologue.PrologueIds;
 import firefly520.fireflymc.story.sync.StorySyncService;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -369,6 +377,86 @@ public final class StoryChapter1GameTests {
             server.setDifficulty(difficultyBefore, true);
             world.deserializeNBT(server.registryAccess(), worldBefore);
             world.setDirty();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "story_empty", batch = "story-chapter1-ysm", timeoutTicks = 200)
+    public static void bundledYsmModelExtractsToConfigDirectoryAndRespectsToggle(
+        GameTestHelper helper
+    ) {
+        MinecraftServer server = helper.getLevel().getServer();
+        Path target = Chapter1YsmModelExtractor.resolveTargetPath(
+            net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
+        boolean originalToggle = ServerConfig.SERVER.chapter1AutoExtractYsmModel.get();
+        byte[] bundledBytes;
+        try (InputStream stream =
+            Chapter1YsmModelExtractor.class.getResourceAsStream(Chapter1Ids.YSM_FIREFLY_RESOURCE_PATH)) {
+            if (stream == null) {
+                helper.fail("Missing bundled YSM resource: " + Chapter1Ids.YSM_FIREFLY_RESOURCE_PATH);
+                return;
+            }
+            bundledBytes = stream.readAllBytes();
+        } catch (IOException exception) {
+            helper.fail("Failed reading bundled YSM resource: " + exception.getMessage());
+            return;
+        }
+
+        try {
+            // 1. Server startup extraction already populated config/yes_steve_model/custom/流萤-春日手信v1.0.ysm
+            helper.assertTrue(Files.isRegularFile(target),
+                "Extracted .ysm model must exist in config/yes_steve_model/custom after server start");
+            byte[] onDisk = Files.readAllBytes(target);
+            helper.assertTrue(Arrays.equals(bundledBytes, onDisk),
+                "Extracted .ysm bytes must match bundled resource");
+
+            Chapter1Runtime runtime = Chapter1Runtime.instance();
+            var startupResult = runtime.lastYsmExtraction().orElse(null);
+            helper.assertTrue(startupResult != null
+                    && startupResult.status() != Chapter1YsmModelExtractor.ExtractionStatus.FAILED,
+                "Startup YSM extraction must not fail");
+
+            // 2. Re-running with matching content skips write
+            var skipped = runtime.extractYsmModel(server);
+            helper.assertValueEqual(skipped.status(),
+                Chapter1YsmModelExtractor.ExtractionStatus.SKIPPED_UNCHANGED,
+                "Identical hash must skip write");
+
+            // 3. Corrupted file is atomically replaced
+            Files.write(target, "corrupted".getBytes(StandardCharsets.UTF_8));
+            var updated = runtime.extractYsmModel(server);
+            helper.assertValueEqual(updated.status(),
+                Chapter1YsmModelExtractor.ExtractionStatus.UPDATED,
+                "Changed hash must overwrite .ysm atomically");
+            helper.assertTrue(Arrays.equals(bundledBytes, Files.readAllBytes(target)),
+                "Updated .ysm bytes must match bundled resource");
+            boolean ysmLoaded = net.neoforged.fml.ModList.get().isLoaded(Chapter1Ids.MOD_ID_YSM);
+            if (ysmLoaded) {
+                helper.assertTrue(
+                    updated.reloadStatus() == Chapter1YsmModelExtractor.ReloadStatus.RELOADED
+                        || updated.reloadStatus() == Chapter1YsmModelExtractor.ReloadStatus.MANUAL_RELOAD_REQUIRED,
+                    "Loaded YSM must attempt reload or fall back to manual reload prompt");
+            } else {
+                helper.assertValueEqual(updated.reloadStatus(),
+                    Chapter1YsmModelExtractor.ReloadStatus.YSM_NOT_LOADED,
+                    "Missing YSM soft dependency must skip reload cleanly");
+            }
+
+            // 4. Config toggle off skips extraction even when file is missing
+            ServerConfig.SERVER.chapter1AutoExtractYsmModel.set(false);
+            Files.deleteIfExists(target);
+            var disabled = runtime.extractYsmModel(server);
+            helper.assertValueEqual(disabled.status(),
+                Chapter1YsmModelExtractor.ExtractionStatus.DISABLED,
+                "Disabled config switch must skip extraction");
+            helper.assertTrue(Files.notExists(target),
+                "Disabled config switch must not recreate deleted .ysm");
+        } catch (IOException exception) {
+            helper.fail("I/O error verifying YSM extraction: " + exception.getMessage());
+            return;
+        } finally {
+            ServerConfig.SERVER.chapter1AutoExtractYsmModel.set(originalToggle);
+            Chapter1Runtime.instance().extractYsmModel(server);
         }
         helper.succeed();
     }
