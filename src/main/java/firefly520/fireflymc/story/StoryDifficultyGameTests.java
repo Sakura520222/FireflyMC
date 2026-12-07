@@ -67,10 +67,8 @@ public final class StoryDifficultyGameTests {
         ResourceLocation.parse("fireflymc:diff_test/trial_night");
     private static final ResourceLocation AFTERMATH =
         ResourceLocation.parse("fireflymc:diff_test/aftermath");
-    private static final ResourceLocation PROLOGUE_MEMORY =
-        ResourceLocation.parse("fireflymc:prologue/find_memory");
-    private static final ResourceLocation PROLOGUE_QUIET =
-        ResourceLocation.parse("fireflymc:prologue/quiet_night");
+    private static final ResourceLocation PROLOGUE_VERIFY_ROUTE =
+        ResourceLocation.parse("fireflymc:prologue/verify_route");
     private static final ResourceLocation RELAY_CHECK =
         ResourceLocation.parse("fireflymc:diff_test/relay_check");
     private static final ResourceLocation INSPECT_NODE =
@@ -109,14 +107,12 @@ public final class StoryDifficultyGameTests {
                     "temp chapter start quest must auto-complete");
                 helper.assertValueEqual(progressA.getQuestState(TRIAL), QuestState.ACTIVE,
                     "temp chapter trial quest must become active");
-                helper.assertValueEqual(progressA.getQuestState(PROLOGUE_MEMORY), QuestState.ACTIVE,
-                    "existing prologue must continue alongside difficulty chapter");
+                helper.assertValueEqual(progressA.getQuestState(PROLOGUE_VERIFY_ROUTE), QuestState.ACTIVE,
+                    "new prologue must continue alongside difficulty chapter");
 
-                // Common shared pickup advances both diff_test/trial_night and prologue/find_memory.
+                // Common shared pickup advances diff_test/trial_night.
                 pickupEchoShard(alpha.player);
                 pickupEchoShard(beta.player);
-                helper.assertValueEqual(progressA.getQuestState(PROLOGUE_QUIET), QuestState.ACTIVE,
-                    "existing prologue progresses normally on shard pickup");
                 helper.assertValueEqual(
                     progressA.counter(new RequirementProgressKey(TRIAL, "shard_token", 1)),
                     1,

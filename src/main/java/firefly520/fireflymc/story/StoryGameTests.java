@@ -19,6 +19,7 @@ import firefly520.fireflymc.story.progress.QuestState;
 import firefly520.fireflymc.story.progress.StoryAttachments;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import firefly520.fireflymc.story.progress.WorldStoryState;
+import firefly520.fireflymc.story.prologue.PrologueIds;
 import firefly520.fireflymc.story.sync.StorySyncService;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.file.Files;
@@ -74,11 +75,18 @@ public final class StoryGameTests {
             ServerPlayer player = session.player;
             StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
             assertState(helper, progress, "first_light", QuestState.COMPLETED);
-            assertState(helper, progress, "find_memory", QuestState.ACTIVE);
+            assertState(helper, progress, "verify_route", QuestState.ACTIVE);
             List<StoryProgressSnapshotPayload> login = session.snapshots();
             helper.assertTrue(!login.isEmpty(), "login must send the story snapshot");
-            helper.assertTrue(login.getLast().activeQuests().contains(quest("find_memory")),
+            helper.assertTrue(login.getLast().activeQuests().contains(quest("verify_route")),
                 "login snapshot must include the bootstrapped quest");
+
+            var api = StoryEngine.CommandApi.production();
+            api.complete(api.context(player), PrologueIds.QUEST_VERIFY_ROUTE);
+            api.complete(api.context(player), PrologueIds.QUEST_OPEN_VAULT);
+            assertState(helper, progress, "find_memory", QuestState.ACTIVE);
+            flushStory(server);
+            session.snapshots();
 
             ItemEntity shard = new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(),
                 new ItemStack(Items.ECHO_SHARD));
@@ -90,7 +98,7 @@ public final class StoryGameTests {
             }
             assertState(helper, progress, "find_memory", QuestState.COMPLETED);
             assertState(helper, progress, "heard_voice", QuestState.COMPLETED);
-            assertState(helper, progress, "quiet_night", QuestState.ACTIVE);
+            assertState(helper, progress, "separate_playback", QuestState.ACTIVE);
             helper.assertValueEqual(progress.getVar("prologue.memory_resonance"), 1, "bridge variable");
             flushStory(server);
             helper.assertValueEqual(session.snapshots().size(), 1, "one snapshot for the completion chain");
@@ -104,25 +112,12 @@ public final class StoryGameTests {
                 "attachment must survive the real respawn/clone path");
             helper.assertValueEqual(session.snapshots().size(), 1, "respawn must resend a snapshot");
 
-            for (int count = 0; count < 3; count++) {
-                Zombie zombie = new Zombie(helper.getLevel());
-                zombie.setPos(player.getX(), player.getY(), player.getZ());
-                helper.getLevel().addFreshEntity(zombie);
-                try {
-                    // Finite damage remains lethal without overflowing optional damage/attribute modifiers.
-                    helper.assertTrue(zombie.hurt(player.damageSources().playerAttack(player), 1000.0F)
-                            && zombie.isDeadOrDying(), "finite native player attack must kill the fixture zombie");
-                } finally {
-                    zombie.discard();
-                }
-            }
-            assertState(helper, copied, "quiet_night", QuestState.COMPLETED);
-            assertState(helper, copied, "old_trail", QuestState.ACTIVE);
-            player.getInventory().add(new ItemStack(Items.TORCH, 8));
-            StoryEngine.instance().reconcile(player);
-            assertState(helper, copied, "old_trail", QuestState.COMPLETED);
+            api.complete(api.context(player), PrologueIds.QUEST_SEPARATE_PLAYBACK);
+            api.complete(api.context(player), PrologueIds.QUEST_RECOVER_CORE);
+            api.complete(api.context(player), PrologueIds.QUEST_CALIBRATE_AND_RETURN);
+            assertState(helper, copied, "calibrate_and_return", QuestState.COMPLETED);
             assertState(helper, copied, "embers_end", QuestState.COMPLETED);
-            helper.assertValueEqual(copied.completedQuests().size(), 6, "all six prologue quests");
+            helper.assertValueEqual(copied.completedQuests().size(), 9, "all nine prologue quests");
             helper.assertTrue(world.getFlag("prologue.awaiting_firefly"), "finale must set the shared flag");
             assertWorldDiskRoundTrip(helper, world);
 
@@ -147,6 +142,9 @@ public final class StoryGameTests {
             ServerPlayer player = session.player;
             player.setNoGravity(true);
             StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+            var api = StoryEngine.CommandApi.production();
+            api.complete(api.context(player), PrologueIds.QUEST_VERIFY_ROUTE);
+            api.complete(api.context(player), PrologueIds.QUEST_OPEN_VAULT);
             assertState(helper, progress, "find_memory", QuestState.ACTIVE);
             player.getInventory().setItem(player.getInventory().selected, new ItemStack(Items.ECHO_SHARD));
             helper.assertTrue(player.drop(false), "the real player drop action must succeed");
@@ -163,7 +161,7 @@ public final class StoryGameTests {
             helper.assertValueEqual(player.getInventory().countItem(Items.ECHO_SHARD), 1,
                 "the thrown shard must actually return to the inventory");
             assertState(helper, progress, "find_memory", QuestState.COMPLETED);
-            assertState(helper, progress, "quiet_night", QuestState.ACTIVE);
+            assertState(helper, progress, "separate_playback", QuestState.ACTIVE);
             dropped.discard();
         }
         helper.succeed();
@@ -176,6 +174,9 @@ public final class StoryGameTests {
         boolean enabled = engine.storyEnabled();
         try (PlayerSession session = new PlayerSession(helper, UUID.randomUUID(), "story-rules")) {
             ServerPlayer player = session.player;
+            var api = StoryEngine.CommandApi.production();
+            api.complete(api.context(player), PrologueIds.QUEST_VERIFY_ROUTE);
+            api.complete(api.context(player), PrologueIds.QUEST_OPEN_VAULT);
             var persisted = player.getData(StoryAttachments.PROGRESS.get()).serializeNBT(player.registryAccess());
             // Preserve the player's attachment while recreating the runtime, as on restart.
             engine.onServerStopping(() -> true);
@@ -215,7 +216,7 @@ public final class StoryGameTests {
             player.getInventory().removeItemNoUpdate(player.getInventory().selected);
             pickupShard(player);
             assertState(helper, restored, "find_memory", QuestState.COMPLETED);
-            assertState(helper, restored, "quiet_night", QuestState.ACTIVE);
+            assertState(helper, restored, "separate_playback", QuestState.ACTIVE);
         } finally {
             engine.setSessionGate(StorySessionGate::isOpen);
             engine.setStoryEnabled(enabled);
@@ -248,6 +249,8 @@ public final class StoryGameTests {
             StoryProgress progress = session.player.getData(StoryAttachments.PROGRESS.get());
             helper.assertValueEqual(dispatcher.execute("fireflymc story status story-commands", source), 1,
                 "registered status command");
+            dispatcher.execute("fireflymc story complete fireflymc:prologue/verify_route story-commands", source);
+            dispatcher.execute("fireflymc story complete fireflymc:prologue/open_vault story-commands", source);
             helper.assertValueEqual(dispatcher.execute(
                 "fireflymc story counter fireflymc:prologue/find_memory memory set 1 story-commands", source),
                 1, "registered counter command");
@@ -263,7 +266,7 @@ public final class StoryGameTests {
             helper.assertValueEqual(dispatcher.execute("fireflymc story reset confirm " + token, source), 1,
                 "single-use reset confirmation");
             assertState(helper, progress, "first_light", QuestState.COMPLETED);
-            assertState(helper, progress, "find_memory", QuestState.ACTIVE);
+            assertState(helper, progress, "verify_route", QuestState.ACTIVE);
             helper.assertTrue(world.getFlag("gametest.preserved"), "player reset must preserve world scope");
             helper.assertValueEqual(dispatcher.execute("fireflymc story reset confirm " + token, source), 0,
                 "used reset token must be rejected");
@@ -278,10 +281,10 @@ public final class StoryGameTests {
                 "fireflymc story setvar world gametest.steps add 3", source), 1, "world add result");
             helper.assertValueEqual(world.getVar("gametest.steps"), 7, "world set/add commands");
             helper.assertValueEqual(dispatcher.execute(
-                "fireflymc story unlock fireflymc:prologue/old_trail story-commands", source), 1,
+                "fireflymc story unlock fireflymc:prologue/calibrate_and_return story-commands", source), 1,
                 "unlock command with a namespaced quest");
             helper.assertValueEqual(dispatcher.execute(
-                "fireflymc story complete fireflymc:prologue/old_trail story-commands", source), 1,
+                "fireflymc story complete fireflymc:prologue/calibrate_and_return story-commands", source), 1,
                 "forced completion must run normal actions");
             assertState(helper, progress, "embers_end", QuestState.COMPLETED);
             helper.assertValueEqual(dispatcher.execute(
