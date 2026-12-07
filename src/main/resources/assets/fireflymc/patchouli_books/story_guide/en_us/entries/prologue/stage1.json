@@ -1,0 +1,14 @@
+{
+  "name": "Stage 1: Windbreak Trail",
+  "icon": "minecraft:filled_map",
+  "category": "fireflymc:prologue",
+  "sortnum": 1,
+  "turnin": "fireflymc:story/prologue_s2",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Windbreak Trail",
+      "text": "$(l)Where to go$()$(br)Head to Windbreak Camp using the coordinates from chat, and check the notice board by the campfire.$(br2)$(l)What to do$()$(br)The old signpost fell backward toward a broken rail spur. Read the camp map, then check the landmarks around camp: the fallen sign, the mossy bridge pier to the northeast, and the stone drainage slope to the southeast. On Hard, also check the fork post to the south.$(br2)Once the landmarks match the map, turn the crank by the lantern on the east edge to confirm the shaft entrance."
+    }
+  ]
+}

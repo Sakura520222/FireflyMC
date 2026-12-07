@@ -511,5 +511,19 @@
   "story.fireflymc.chapter1.dialogue.s5.old_voice.line2": "不过既然远端哨站有了回应，顺着这条线往前走，说不定就能找回更早的链路。我在下一站等你，记得注意安全。",
   "story.fireflymc.chapter1.dialogue.s5.opt.rendezvous": "「好，我们在远端哨站会合。」",
   "story.fireflymc.chapter1.dialogue.s5.done": "流萤：「嗯，一言为定。我收拾好维护舱就出发——下一站见，一路小心。」",
-  "story.fireflymc.chapter1.dialogue.done.line1": "中继站的灯还稳稳亮着。我们约好了在山外的远端哨站会合——等你整备好了，就准备开启下一段路吧。"
+  "story.fireflymc.chapter1.dialogue.done.line1": "中继站的灯还稳稳亮着。我们约好了在山外的远端哨站会合——等你整备好了，就准备开启下一段路吧。",
+  "book.fireflymc.story.name": "旅途手记",
+  "book.fireflymc.story.subtitle": "微光未熄",
+  "book.fireflymc.story.landing": "醒来时兜里只有这一本旧手记。里面记着眼下能做的事、各场机关的用法，以及走过的路。走到哪一步，后面的页就会跟着翻开。",
+  "book.fireflymc.story.fallback.page1": "醒来\n\n醒过来的时候，身边只有石头、风声和一条没人走的旧矿道。远处的山坡刚才闪了一下光，很快又灭了。\n\n营地就在不远的地方。先去风口营地看看布告栏吧，别急着往矿井里跳。",
+  "book.fireflymc.story.fallback.page2": "怎么玩\n\n多人服需先输完密码并同意准则，剧情机关才会响应。\n\n大标题标出你刚进入的场次；中途调整服务器难度不会清掉已核对的记录。书弄丢了随时输入 /fireflymc book 再领一本。",
+  "book.fireflymc.story.fallback.page3": "序章前两场\n\n1. 风口辨路：去营地看布告栏地图，对照倒下的路标、桥墩和斜坡（困难再看南边岔口），然后去东侧入口曲柄确认方向。\n\n2. 下矿开库：下到矿井工作间看布告栏与支巷制动拉杆，拉紧中间滑轮退路，再去石台开回响库捡碎片。",
+  "book.fireflymc.story.fallback.page4": "序章后三场\n\n3. 分离回放：往东进隔声廊，用羊毛堵住北墙缺口，看档案、对频并试送（困难加测反向）。\n\n4. 取回校验芯：东侧守门室等守护者砸地露背后反击，或和平走分水闸：隔回流、拉滑轮、看低水位、取芯、开旁通。\n\n5. 校线返回：回地面旧电台装芯试送，去地面回读灯离开。",
+  "book.fireflymc.story.fallback.page5_ch1": "第一章 · 微光有回应\n\n1. 按坐标找低地中继站围灯。\n2. 和流萤交谈并看旧缓存布告栏。\n3. 测低、高两处检修端，断远端对照找出假回环。\n4. 先断旁路，把唯一供电和齿轮竖井给外线，校准后亲手发送。\n5. 核对铜灯泡、水晶屏、站号与新序号认领回执，再和流萤道别。",
+  "book.fireflymc.story.fallback.page6_lore": "这颗小行星\n\n这里是星图之外的小行星，故事走在独立时间线上。山谷里留着旧营地、矿井和中继站，大多已经废弃，线路却还能通电。\n\n路上拾到的记录和回声，会一点点拼出这里发生过的事。",
+  "story.fireflymc.book.received": "背包里多了一本《旅途手记》，翻开可以看开场和当前做法。弄丢了随时输入 /fireflymc book 再领。",
+  "story.fireflymc.book.reclaimed": "已补发一本《旅途手记》到你的背包里。",
+  "story.fireflymc.book.already_owned": "你背包里已经有《旅途手记》了，直接翻开就能看。",
+  "story.fireflymc.book.cooldown": "刚领过手记，过几秒再试。",
+  "story.fireflymc.book.session_closed": "请先完成登录验证和服务器准则，再领取《旅途手记》。"
 }

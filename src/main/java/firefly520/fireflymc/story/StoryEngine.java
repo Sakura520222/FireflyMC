@@ -24,6 +24,7 @@ import firefly520.fireflymc.story.progress.RequirementProgressKey;
 import firefly520.fireflymc.story.progress.StoryAttachments;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import firefly520.fireflymc.story.progress.WorldStoryState;
+import firefly520.fireflymc.story.book.StoryBookService;
 import firefly520.fireflymc.story.chapter1.Chapter1Entry;
 import firefly520.fireflymc.story.chapter1.Chapter1Ids;
 import firefly520.fireflymc.story.chapter1.Chapter1Runtime;
@@ -708,6 +709,7 @@ public final class StoryEngine {
         playerWatches.remove(playerId);
         dirtyPlayers.remove(playerId);
         pendingEvents.removeIf(pending -> pending.playerId().equals(playerId));
+        StoryBookService.instance().cleanupPlayer(playerId);
     }
 
     StoryDifficultyContext currentDifficulty(MinecraftServer server) {
@@ -864,6 +866,7 @@ public final class StoryEngine {
         pendingDifficultySync.set(false);
         lastDifficultyContext = null;
         syncSink = player -> {};
+        StoryBookService.instance().clearAll();
     }
 
     /**
@@ -1160,6 +1163,11 @@ public final class StoryEngine {
         } else if (notifyOfflineDrift) {
             notifyNewlyActivatedQuests(context, activeBefore);
         }
+        if (context.player() instanceof ServerPlayer serverPlayer) {
+            if (StoryBookService.instance().onPlayerStorySynced(serverPlayer, progress)) {
+                context.markPlayerDirty().accept(context.player());
+            }
+        }
     }
 
     private <P> void drainPendingEvents(TickContext<P> tick) {
@@ -1245,6 +1253,12 @@ public final class StoryEngine {
         }
         if (drained && notifyNewDifficultyQuests) {
             notifyNewlyActivatedQuests(context, activeBefore);
+        }
+        if (context.player() instanceof ServerPlayer serverPlayer
+            && !before.equals(ProgressFingerprint.of(context.progress()))) {
+            if (StoryBookService.instance().onPlayerStorySynced(serverPlayer, context.progress())) {
+                context.markPlayerDirty().accept(context.player());
+            }
         }
     }
 

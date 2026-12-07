@@ -1,0 +1,15 @@
+{
+  "name": "Stage 2: Into the Mineshaft",
+  "icon": "minecraft:rail",
+  "category": "fireflymc:prologue",
+  "sortnum": 2,
+  "advancement": "fireflymc:story/prologue_s2",
+  "turnin": "fireflymc:story/prologue_s3",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Into the Mineshaft",
+      "text": "$(l)Where to go$()$(br)Go down into the forked mineshaft beneath Windbreak Camp.$(br2)$(l)What to do$()$(br)Read the board beside the crafting table first. Then inspect the brake levers at the ends of the rail spurs: the east spur on Easy, both east and west on Normal, plus the cracked spur on the south wall on Hard.$(br2)Turn the pulley crank in the middle to rig your way back out, then open the Echo Vault under the soul lantern and pick up the Echo Shard yourself."
+    }
+  ]
+}

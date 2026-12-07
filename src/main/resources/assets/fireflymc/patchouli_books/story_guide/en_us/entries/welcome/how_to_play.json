@@ -1,0 +1,18 @@
+{
+  "name": "How It Works",
+  "icon": "minecraft:compass",
+  "category": "fireflymc:welcome",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Joining & Objectives",
+      "text": "$(l)On multiplayer servers$()$(br)Finish your login password and accept the server rules first. Story fixtures stay quiet until you pass both.$(br2)$(l)Tracking what comes next$()$(br)Fullscreen titles mark each new stage. Open the newest page in this book when you want clear directions, and check the notice boards, signs, and lamps at each site."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Difficulty, Getting Stuck & Co-op",
+      "text": "$(l)Difficulty$()$(br)Peaceful and no-mob-spawning worlds swap combat stages for a sluice gate puzzle. Higher difficulties add extra checks on site. Changing difficulty mid-run never wipes verified progress.$(br2)$(l)If you get stuck$()$(br)After a few missed tries or a few minutes without progress, chat gives you a clearer nudge. Dying or disconnecting always lets you resume from a safe spot.$(br2)$(l)Multiplayer$()$(br)Everyone shares the physical sites, while progress is tracked per player. If someone is using a relay bench, wait a few seconds for your turn."
+    }
+  ]
+}

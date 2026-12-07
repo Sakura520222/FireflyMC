@@ -1,0 +1,15 @@
+{
+  "name": "Stage 2: Meeting Firefly",
+  "icon": "minecraft:lantern",
+  "category": "fireflymc:chapter1",
+  "sortnum": 2,
+  "advancement": "fireflymc:story/chapter1_s2",
+  "turnin": "fireflymc:story/chapter1_s3",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Talk with Firefly",
+      "text": "Firefly is waiting by the lowland console. Right-click to talk with her about the Echo Shard or the distress signal she intercepted, and agree to inspect the two terminals.$(br2)Check the old cache notice board beside the console as well. Once both are done, you can head out to test the lines."
+    }
+  ]
+}

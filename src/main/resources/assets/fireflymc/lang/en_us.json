@@ -511,5 +511,19 @@
   "story.fireflymc.chapter1.dialogue.s5.old_voice.line2": "Still, now that the distant outpost answered, pushing further up the line may uncover the earlier hop. Let's meet at the next station—stay safe on the road.",
   "story.fireflymc.chapter1.dialogue.s5.opt.rendezvous": "\"Deal. I'll meet you at the distant outpost.\"",
   "story.fireflymc.chapter1.dialogue.s5.done": "Firefly: \"Then it's a promise. I'll pack up the maintenance pod and head out—see you at the next station, and take care.\"",
-  "story.fireflymc.chapter1.dialogue.done.line1": "The relay lamp is burning steady now. We agreed to meet at the distant outpost past the ridge—whenever you're ready, the next chapter of the road awaits."
+  "story.fireflymc.chapter1.dialogue.done.line1": "The relay lamp is burning steady now. We agreed to meet at the distant outpost past the ridge—whenever you're ready, the next chapter of the road awaits.",
+  "book.fireflymc.story.name": "Field Notes",
+  "book.fireflymc.story.subtitle": "A Light Still Burning",
+  "book.fireflymc.story.landing": "You woke up with this worn notebook in your pocket. It holds plain directions for each stage and notes on what you have found. New pages open as you move forward.",
+  "book.fireflymc.story.fallback.page1": "Waking Up\n\nYou wake to wind, loose stone, and an old mine track. A small light flickered on the far ridge, then went dark.\n\nA quiet camp sits nearby. Head to Windbreak Camp and check the notice board before going underground.",
+  "book.fireflymc.story.fallback.page2": "How It Works\n\nOn multiplayer servers, finish login auth and server rules before story fixtures respond.\n\nFullscreen titles mark new stages. Changing server difficulty mid-run never wipes verified progress. Lost this book? Run /fireflymc book anytime.",
+  "book.fireflymc.story.fallback.page3": "Prologue: Stages 1-2\n\n1. Windbreak Trail: Read the camp map, check the fallen sign, stone pier, and drainage slope (plus the south fork on Hard), then confirm at the east crank.\n\n2. Mineshaft: Read the workbench board and spur brakes, wind the center pulley, then open the Echo Vault and pick up the shard.",
+  "book.fireflymc.story.fallback.page4": "Prologue: Stages 3-5\n\n3. Echo Gallery: Seal the north wool gap, read the archive, tune the sensor, and run the test (reverse too on Hard).\n\n4. Calibration Core: Strike the guardian's back after its slam, or solve the sluice on Peaceful (isolate, pulley, low gauge, core, bypass).\n\n5. Surface Radio: Slot the core, run readback, then check out at the exit lamp.",
+  "book.fireflymc.story.fallback.page5_ch1": "Chapter 1: An Echo Answered\n\n1. Follow the bearing to the Lowland Relay lantern.\n2. Talk with Firefly and check the cache board.\n3. Test Low and High benches with remote cut to expose the local loop.\n4. Isolate bypass, route sole power + cog shaft, calibrate, and send.\n5. Match bulb, display, station ID, and new sequence, then speak with Firefly.",
+  "book.fireflymc.story.fallback.page6_lore": "This Asteroid\n\nThis story runs on its own timeline on an uncharted asteroid. Old camps, shafts, and relay rigs sit scattered along the ridges.\n\nPiece by piece, the logs and echoes show you were not the first person through here.",
+  "story.fireflymc.book.received": "A copy of Field Notes has been placed in your bag. Open it for directions, or run /fireflymc book if you ever lose it.",
+  "story.fireflymc.book.reclaimed": "A fresh copy of Field Notes has been placed in your bag.",
+  "story.fireflymc.book.already_owned": "You already have Field Notes in your inventory.",
+  "story.fireflymc.book.cooldown": "Please wait a few seconds before claiming another copy.",
+  "story.fireflymc.book.session_closed": "Finish login auth and accept the server rules before claiming Field Notes."
 }

@@ -1,0 +1,15 @@
+{
+  "name": "Stage 5: Back to the Surface",
+  "icon": "minecraft:copper_bulb",
+  "category": "fireflymc:prologue",
+  "sortnum": 5,
+  "advancement": "fireflymc:story/prologue_s5",
+  "turnin": "fireflymc:story/prologue_done",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Minehead Radio",
+      "text": "$(l)Where to go$()$(br)Head back up to the old radio platform just south of Windbreak Camp.$(br2)$(l)What to do$()$(br)Slot your Calibration Core into the copper socket on the left, then turn the test crank next to it.$(br2)On Normal, inspect the crystal display to confirm both it and the copper bulb agree. On Hard, also test backup power on the right. Finish by checking out at the surface exit lamp to the south."
+    }
+  ]
+}

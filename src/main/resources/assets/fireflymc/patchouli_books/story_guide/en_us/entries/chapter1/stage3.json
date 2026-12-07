@@ -1,0 +1,15 @@
+{
+  "name": "Stage 3: Two Terminals",
+  "icon": "minecraft:copper_bulb",
+  "category": "fireflymc:chapter1",
+  "sortnum": 3,
+  "advancement": "fireflymc:story/chapter1_s3",
+  "turnin": "fireflymc:story/chapter1_s4",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Exposing the False Loop",
+      "text": "There are two inspection benches: Low (near the deck) and High (up the rope walkway). Each has a crank, a remote cutoff lever, a redstone illuminator, a crystal display, and a copper bulb.$(br2)At each bench, turn the crank while the remote link is closed, then flip the cutoff lever open (the illuminator lights up) and turn the crank to a new notch.$(br2)A line that still echoes your new crank value when cut is a local loop. The real external line drops to 0 while the copper bulb remembers the earlier pulse. On Hard, also trigger the one-way relayer up top, then submit your findings at the host console."
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "第一场 · 余烬之后",
+  "icon": "minecraft:compass",
+  "category": "fireflymc:chapter1",
+  "sortnum": 1,
+  "advancement": "fireflymc:story/chapter1_s1",
+  "turnin": "fireflymc:story/chapter1_s2",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "找到低地中继站",
+      "text": "旧电台吐出的记录指向一座低地中继站。进章时聊天栏会报出站点坐标；如果绑定在自然瞭望塔旁，也可以拿探险者指南针顺着找。$(br2)看到塔边的绳索、布告栏和围灯就找对了。走到围灯旁边，第一场就算到了。"
+    }
+  ]
+}

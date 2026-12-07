@@ -1,0 +1,15 @@
+{
+  "name": "第二场 · 下矿开库",
+  "icon": "minecraft:rail",
+  "category": "fireflymc:prologue",
+  "sortnum": 2,
+  "advancement": "fireflymc:story/prologue_s2",
+  "turnin": "fireflymc:story/prologue_s3",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "下矿开库",
+      "text": "$(l)要去哪$()$(br)下到风口营地正下方的分岔矿井工作间。$(br2)$(l)怎么做$()$(br)先看工作台旁边的布告栏。再去支巷尽头看拉杆上的制动记号：简单看东支巷，普通要看东西两边，困难还要检查南墙的旧断轨。$(br2)看清顺序后，去中间滑轮旁的曲柄把退路绳拉紧，最后去灵魂灯笼下的石台开回响库，亲手捡起掉出来的回响碎片。"
+    }
+  ]
+}

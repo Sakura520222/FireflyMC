@@ -1,0 +1,15 @@
+{
+  "name": "Stage 3: Separating the Echo",
+  "icon": "minecraft:calibrated_sculk_sensor",
+  "category": "fireflymc:prologue",
+  "sortnum": 3,
+  "advancement": "fireflymc:story/prologue_s3",
+  "turnin": "fireflymc:story/prologue_s4",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Separating the Echo",
+      "text": "$(l)Where to go$()$(br)Walk east from the mineshaft into the acoustic gallery.$(br2)$(l)What to do$()$(br)Place any wool blocks into the two-block gap between the white wool on the north wall to block bypass noise.$(br2)Read the timing board on the west wall, then interact with the amethyst and calibrated sculk sensor in the center (optional on Peaceful and Easy). Turn the left crank on the south side to run the forward test; on Hard, also trigger the reverse relayer on the right."
+    }
+  ]
+}

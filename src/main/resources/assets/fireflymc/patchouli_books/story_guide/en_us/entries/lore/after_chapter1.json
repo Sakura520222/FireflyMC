@@ -1,0 +1,15 @@
+{
+  "name": "After the Relay",
+  "icon": "minecraft:lantern",
+  "category": "fireflymc:lore",
+  "sortnum": 2,
+  "advancement": "fireflymc:story/chapter1_done",
+  "secret": true,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Next Stop: The Outpost",
+      "text": "At the lowland station you met Firefly, who had diverted here after catching a broken distress call. Her armor sits sealed in the pod beside the console, and her condition keeps her from straying far from it, so you handled the field benches while she watched the main rig.$(br2)Your distress call reached an outpost past the ridge and brought back a fresh reply. The older echo from the shard stops at this relay, so you and Firefly agreed to meet at the distant outpost and keep looking."
+    }
+  ]
+}

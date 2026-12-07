@@ -1,0 +1,15 @@
+{
+  "name": "Stage 1: Lowland Relay",
+  "icon": "minecraft:compass",
+  "category": "fireflymc:chapter1",
+  "sortnum": 1,
+  "advancement": "fireflymc:story/chapter1_s1",
+  "turnin": "fireflymc:story/chapter1_s2",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Finding the Station",
+      "text": "The old radio log points toward a lowland relay station. Check the coordinates shared when Chapter 1 opened, or use an Explorer's Compass if the station sits beside a natural watchtower.$(br2)Look for ropes, a notice board, and a warm perimeter lantern. Walk up to the lantern to begin."
+    }
+  ]
+}

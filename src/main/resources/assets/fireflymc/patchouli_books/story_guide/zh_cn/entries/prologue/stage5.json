@@ -1,0 +1,15 @@
+{
+  "name": "第五场 · 校线和返回",
+  "icon": "minecraft:copper_bulb",
+  "category": "fireflymc:prologue",
+  "sortnum": 5,
+  "advancement": "fireflymc:story/prologue_s5",
+  "turnin": "fireflymc:story/prologue_done",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "校线和返回",
+      "text": "$(l)要去哪$()$(br)回到地面，风口营地南边的矿口旧电台。$(br2)$(l)怎么做$()$(br)把刚拿到的校验芯装进最左边的铜槽，然后拨动旁边的试送曲柄。$(br2)普通难度点一下水晶屏，核对显示屏和铜灯泡的读数一致；困难难度再点右边的备用电源复测一次。最后走到南边的地面回读灯旁确认离开，序章就完成了。"
+    }
+  ]
+}

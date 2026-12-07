@@ -1,0 +1,15 @@
+{
+  "name": "Stage 5: The Real Reply",
+  "icon": "minecraft:echo_shard",
+  "category": "fireflymc:chapter1",
+  "sortnum": 5,
+  "advancement": "fireflymc:story/chapter1_s5",
+  "turnin": "fireflymc:story/chapter1_done",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Checking the Receipt",
+      "text": "The speaker only plays local status beeps, and the stale cache button still repeats old sequence #0041. Ignore both.$(br2)On Hard, run the read-only re-check first while the bypass stays isolated. Then use the receipt console to match the copper bulb, crystal display, station ID, and your new send number, and confirm twice to claim it.$(br2)Once you have the real receipt, talk with Firefly to set your next meeting point."
+    }
+  ]
+}

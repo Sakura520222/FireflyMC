@@ -1,0 +1,15 @@
+{
+  "name": "第三场 · 分离回放",
+  "icon": "minecraft:calibrated_sculk_sensor",
+  "category": "fireflymc:prologue",
+  "sortnum": 3,
+  "advancement": "fireflymc:story/prologue_s3",
+  "turnin": "fireflymc:story/prologue_s4",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "分离回放",
+      "text": "$(l)要去哪$()$(br)从分岔矿井往东，进入隔声检修廊。$(br2)$(l)怎么做$()$(br)先拿任意颜色的羊毛，把北墙白色羊毛中间留出的两格缺口堵上，隔开杂音。$(br2)接着看西侧布告栏的时序记录，再点击房间中间的紫水晶校频感测体对准频率（和平和简单可略过校准）。准备好后拨动南侧左边的试送曲柄；困难难度再点一下右边对端继电器做反向测试。"
+    }
+  ]
+}

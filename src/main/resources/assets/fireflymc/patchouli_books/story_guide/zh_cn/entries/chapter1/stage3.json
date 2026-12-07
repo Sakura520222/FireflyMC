@@ -1,0 +1,15 @@
+{
+  "name": "第三场 · 两处路标",
+  "icon": "minecraft:copper_bulb",
+  "category": "fireflymc:chapter1",
+  "sortnum": 3,
+  "advancement": "fireflymc:story/chapter1_s3",
+  "turnin": "fireflymc:story/chapter1_s4",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "拆穿假回环",
+      "text": "站点有低地、高处两处检修端。每处都有曲柄、远端开关、红石照明器、水晶屏和铜灯泡。$(br2)两边都要做一次对照：先在远端闭合时拨一下曲柄，再掰开远端开关（照明器变亮），然后把曲柄换个刻度。$(br2)断了远端还跟着变的，就是原地折返的假回环；归零但铜灯泡还留着上次亮灯记忆的，才是真正的外线。困难难度还要在高处点一下单向继电器。两边测完，回主机台提交判断。"
+    }
+  ]
+}
