@@ -2,13 +2,20 @@ package firefly520.fireflymc.story.chapter1;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import firefly520.fireflymc.story.definition.StoryDifficultyContext;
 import firefly520.fireflymc.story.definition.StoryDifficultyTier;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import firefly520.fireflymc.story.prologue.PrologueIds;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
 import net.minecraft.network.chat.Component;
@@ -215,6 +222,89 @@ class Chapter1RelayServiceTest {
         );
     }
 
+    @Test
+    void stage3SuppressesRoutineToggleSpamAndEmitsConclusionsStrictlyOnce() {
+        Chapter1RelayService service = new Chapter1RelayService();
+        StoryProgress progress = progressAtStage(Chapter1Ids.QUEST_FIND_FALSE_LOOP);
+        MockRelayPort port = new MockRelayPort(ALPHA, "alpha", progress, StoryDifficultyTier.NORMAL);
+
+        // Routine closed crank + switch toggles + display/bulb/illuminator inspects produce ZERO chat lines.
+        service.interact(Chapter1FixtureRole.S3_LOW_CRANK, port);
+        service.interact(Chapter1FixtureRole.S3_LOW_REMOTE_SWITCH, port);
+        service.interact(Chapter1FixtureRole.S3_LOW_DISPLAY, port);
+        service.interact(Chapter1FixtureRole.S3_LOW_ILLUMINATOR, port);
+        service.interact(Chapter1FixtureRole.S3_LOW_BULB, port);
+        assertTrue(port.messages.isEmpty(),
+            "Routine Stage 3 lever toggles and inspects must not spam chat: " + port.messages);
+
+        // Proving low loopback emits exactly ONE conclusion message; repeating never duplicates it.
+        service.interact(Chapter1FixtureRole.S3_LOW_CRANK, port);
+        assertEquals(1, port.messages.size(), "Low loopback conclusion must emit once");
+        service.interact(Chapter1FixtureRole.S3_LOW_CRANK, port);
+        assertEquals(1, port.messages.size(), "Repeating low crank must not duplicate conclusion");
+
+        // Same for High terminal: routine closed crank + switch + inspect silent; conclusion strictly once.
+        port.messages.clear();
+        service.interact(Chapter1FixtureRole.S3_HIGH_CRANK, port);
+        service.interact(Chapter1FixtureRole.S3_HIGH_REMOTE_SWITCH, port);
+        service.interact(Chapter1FixtureRole.S3_HIGH_DISPLAY, port);
+        assertTrue(port.messages.isEmpty(), "Routine High terminal actions must be silent in chat");
+        service.interact(Chapter1FixtureRole.S3_HIGH_CRANK, port);
+        assertEquals(1, port.messages.size(), "High external conclusion must emit once");
+        service.interact(Chapter1FixtureRole.S3_HIGH_CRANK, port);
+        assertEquals(1, port.messages.size(), "Repeating high crank must not duplicate conclusion");
+        assertTrue(Chapter1RelayService.isStage3ReadyToSubmit(progress, StoryDifficultyTier.NORMAL));
+    }
+
+    @Test
+    void chapter1LangCopyHasNoBracketTagsNoDashesAndMatchesZhAndEnPlaceholders() throws Exception {
+        JsonObject zh = loadLang("assets/fireflymc/lang/zh_cn.json");
+        JsonObject en = loadLang("assets/fireflymc/lang/en_us.json");
+
+        Set<String> zhKeys = new TreeSet<>();
+        Set<String> enKeys = new TreeSet<>();
+        for (String key : zh.keySet()) {
+            if (key.startsWith("story.fireflymc.chapter1.") || key.startsWith("story.fireflymc.title.chapter1.")) {
+                zhKeys.add(key);
+            }
+        }
+        for (String key : en.keySet()) {
+            if (key.startsWith("story.fireflymc.chapter1.") || key.startsWith("story.fireflymc.title.chapter1.")) {
+                enKeys.add(key);
+            }
+        }
+        assertEquals(zhKeys, enKeys, "zh_cn and en_us must define identical Chapter 1 keys");
+
+        for (String key : zhKeys) {
+            String zhVal = zh.get(key).getAsString();
+            String enVal = en.get(key).getAsString();
+            assertFalse(zhVal.contains("[") || zhVal.contains("]"), "zh_cn must not have bracket tags in " + key + ": " + zhVal);
+            assertFalse(enVal.contains("[") || enVal.contains("]"), "en_us must not have bracket tags in " + key + ": " + enVal);
+            assertFalse(zhVal.contains("—") || zhVal.contains("--"), "zh_cn must not have dashes in " + key + ": " + zhVal);
+            assertFalse(enVal.contains("—") || enVal.contains("--"), "en_us must not have dashes in " + key + ": " + enVal);
+            assertEquals(countPlaceholders(zhVal), countPlaceholders(enVal),
+                "Placeholder %s count mismatch for " + key);
+        }
+    }
+
+    private static JsonObject loadLang(String resourcePath) throws Exception {
+        try (var stream = Chapter1RelayServiceTest.class.getClassLoader().getResourceAsStream(resourcePath)) {
+            assertNotNull(stream, "Missing lang resource: " + resourcePath);
+            JsonElement parsed = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+            return parsed.getAsJsonObject();
+        }
+    }
+
+    private static int countPlaceholders(String value) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = value.indexOf("%s", idx)) >= 0) {
+            count++;
+            idx += 2;
+        }
+        return count;
+    }
+
     private static StoryProgress progressAtStage(ResourceLocation quest) {
         StoryProgress p = new StoryProgress();
         p.activate(PrologueIds.QUEST_EMBERS_END);
@@ -236,6 +326,7 @@ class Chapter1RelayServiceTest {
         StoryDifficultyTier tier;
         long tick = 100L;
         final List<ResourceLocation> events = new ArrayList<>();
+        final List<Component> messages = new ArrayList<>();
         int lastLowDisplay;
         boolean lastLowRemoteOpen;
         boolean lastLowBulb;
@@ -259,7 +350,7 @@ class Chapter1RelayServiceTest {
         @Override public long currentTick() { return tick; }
         @Override public String stationCode() { return Chapter1WorldSites.DEFAULT_STATION_CODE; }
         @Override public void emitStoryEvent(ResourceLocation eventId) { events.add(eventId); }
-        @Override public void sendMessage(Component message) {}
+        @Override public void sendMessage(Component message) { messages.add(message); }
 
         @Override
         public void updateLowTerminalVisuals(int crankPower, boolean remoteOpen, int displayValue, boolean bulbLit) {

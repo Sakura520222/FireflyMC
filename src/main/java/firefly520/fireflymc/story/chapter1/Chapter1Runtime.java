@@ -7,9 +7,11 @@ import firefly520.fireflymc.story.chapter1.network.Chapter1DialogueChoicePayload
 import firefly520.fireflymc.story.chapter1.network.Chapter1DialogueOpenPayload;
 import firefly520.fireflymc.story.chapter1.network.Chapter1Networking;
 import firefly520.fireflymc.story.definition.StoryDifficultyContext;
+import firefly520.fireflymc.story.definition.StoryDifficultyTier;
 import firefly520.fireflymc.story.progress.QuestState;
 import firefly520.fireflymc.story.progress.StoryAttachments;
 import firefly520.fireflymc.story.progress.StoryProgress;
+import firefly520.fireflymc.story.prologue.PrologueHintTracker;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
@@ -51,10 +53,13 @@ public final class Chapter1Runtime {
     private static final Chapter1Runtime INSTANCE = new Chapter1Runtime();
     private static final double ARRIVAL_PROXIMITY_SQR = 5.5D * 5.5D;
     private static final double MAX_INTERACT_DIST_SQR = 6.5D * 6.5D;
+    private static final double HOST_SUBMIT_PROMPT_DIST_SQR = 5.5D * 5.5D;
+    private static final double STATION_STALL_RADIUS_SQR = 24.0D * 24.0D;
 
     private final FireflyNpcService fireflyNpc = new FireflyNpcService();
     private final Chapter1DialogueService dialogue = new Chapter1DialogueService();
     private final Chapter1RelayService relay = new Chapter1RelayService();
+    private final PrologueHintTracker hintTracker = new PrologueHintTracker();
     private final Set<UUID> announcedStationPlayers = new HashSet<>();
     @Nullable
     private Chapter1YsmModelExtractor.ExtractionResult lastYsmExtraction;
@@ -153,7 +158,12 @@ public final class Chapter1Runtime {
         if (!sites.isInitialized()) {
             sites = ensureStationForPlayer(player);
         }
-        return relay.interact(role, createRelayPort(player, sites));
+        Chapter1RelayService.InteractionOutcome outcome = relay.interact(role, createRelayPort(player, sites));
+        if (outcome == Chapter1RelayService.InteractionOutcome.HANDLED_PROGRESS) {
+            StoryProgress progress = player.getData(StoryAttachments.PROGRESS.get());
+            hintTracker.recordSuccess(player.getUUID(), "ch1_s3", player.server.getTickCount(), progress);
+        }
+        return outcome;
     }
 
     /** Public server-thread entry to open Firefly's option dialogue for {@code player}. */
@@ -311,6 +321,7 @@ public final class Chapter1Runtime {
         if (event.getEntity() instanceof ServerPlayer player) {
             dialogue.clearSession(player.getUUID());
             relay.releaseAllLeases(player.getUUID());
+            hintTracker.cleanupPlayer(player.getUUID());
             announcedStationPlayers.remove(player.getUUID());
         }
     }
@@ -340,8 +351,62 @@ public final class Chapter1Runtime {
                     sites = ensureStationForPlayer(player);
                 }
                 checkArrivalProximity(player, sites);
+            } else if (progress.getQuestState(Chapter1Ids.QUEST_FIND_FALSE_LOOP) == QuestState.ACTIVE
+                && sites.isInitialized()) {
+                tickStage3Guidance(player, progress, sites, tick);
             }
         }
+    }
+
+    private void tickStage3Guidance(
+        ServerPlayer player,
+        StoryProgress progress,
+        Chapter1WorldSites sites,
+        long tick
+    ) {
+        if (!player.serverLevel().dimension().equals(Level.OVERWORLD)) {
+            return;
+        }
+        StoryDifficultyTier tier = StoryTriggers.currentDifficulty(player.server).tier();
+        if (Chapter1RelayService.claimStage3EntryHint(progress)) {
+            player.sendSystemMessage(Component.translatable("story.fireflymc.chapter1.s3.entry_direction")
+                .withStyle(ChatFormatting.AQUA));
+        }
+
+        if (Chapter1RelayService.isStage3ReadyToSubmit(progress, tier)) {
+            BlockPos hostTarget = sites.posOf(Chapter1FixtureRole.S3_HOST_VERDICT)
+                .or(sites::fireflyAnchor)
+                .orElse(null);
+            if (hostTarget != null) {
+                double distSqr = player.distanceToSqr(
+                    hostTarget.getX() + 0.5D,
+                    hostTarget.getY() + 0.5D,
+                    hostTarget.getZ() + 0.5D
+                );
+                if (distSqr <= HOST_SUBMIT_PROMPT_DIST_SQR
+                    && Chapter1RelayService.claimStage3SubmitReadyPrompt(progress)) {
+                    player.sendSystemMessage(Component.translatable(
+                        "story.fireflymc.chapter1.s3.ready_to_submit_near_host")
+                        .withStyle(ChatFormatting.GREEN));
+                }
+            }
+        }
+
+        sites.stationOrigin().ifPresent(origin -> {
+            double distSqr = player.distanceToSqr(
+                origin.getX() + 6.5D,
+                origin.getY() + 2.0D,
+                origin.getZ() + 6.5D
+            );
+            if (distSqr <= STATION_STALL_RADIUS_SQR) {
+                String stateKey = Chapter1RelayService.stage3StateKey(progress, tier);
+                if (hintTracker.shouldSendStallHint(player.getUUID(), stateKey, tick, progress)) {
+                    player.sendSystemMessage(Component.translatable(
+                        Chapter1RelayService.stage3StallHintLangKey(progress, tier))
+                        .withStyle(ChatFormatting.AQUA));
+                }
+            }
+        });
     }
 
     private void checkArrivalProximity(ServerPlayer player, Chapter1WorldSites sites) {
@@ -375,6 +440,7 @@ public final class Chapter1Runtime {
     private void onServerStopping(ServerStoppingEvent event) {
         dialogue.clearAll();
         relay.clearAllLeases();
+        hintTracker.clearAll();
         fireflyNpc.clearRuntimeState();
         announcedStationPlayers.clear();
         lastYsmExtraction = null;

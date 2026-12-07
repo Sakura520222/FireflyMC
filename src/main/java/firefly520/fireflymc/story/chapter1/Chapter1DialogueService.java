@@ -427,15 +427,32 @@ public final class Chapter1DialogueService {
                 options.add(option(OPT_DEFER, "story.fireflymc.chapter1.dialogue.s2.opt.defer", false));
             }
             case NODE_S3_GUIDE -> {
-                lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.line1"));
-                lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.line2"));
-                lines.add(difficultyHintLine("find_false_loop", difficulty));
+                boolean low = Chapter1RelayService.hasLowProof(progress);
+                boolean high = Chapter1RelayService.hasHighProof(progress);
+                boolean reverse = Chapter1RelayService.hasReverseProof(progress);
+                boolean hard = difficulty.tier() == firefly520.fireflymc.story.definition.StoryDifficultyTier.HARD
+                    || difficulty.tier() == firefly520.fireflymc.story.definition.StoryDifficultyTier.HARDCORE;
+                if (low && high && (!hard || reverse)) {
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.ready.line1"));
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.ready.line2"));
+                } else if (low && high) {
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.reverse.line1"));
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.reverse.line2"));
+                } else if (low) {
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.need_high.line1"));
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.need_high.line2"));
+                } else if (high) {
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.need_low.line1"));
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.need_low.line2"));
+                } else {
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.line1"));
+                    lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s3.guide.line2"));
+                }
                 options.add(option(OPT_CLOSE, "story.fireflymc.chapter1.dialogue.close", false));
             }
             case NODE_S4_GUIDE -> {
                 lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s4.guide.line1"));
                 lines.add(Component.translatable("story.fireflymc.chapter1.dialogue.s4.guide.line2"));
-                lines.add(difficultyHintLine("restore_and_send", difficulty));
                 options.add(option(OPT_CLOSE, "story.fireflymc.chapter1.dialogue.close", false));
             }
             case NODE_S5_WAIT -> {

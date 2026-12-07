@@ -110,6 +110,53 @@ class Chapter1DialogueServiceTest {
     }
 
     @Test
+    void stage3DialogueAdaptsToProgressAndOmitsRoboticChecklistLine() {
+        Chapter1DialogueService service = new Chapter1DialogueService();
+        StoryProgress progress = eligibleProgress();
+        progress.activate(Chapter1Ids.QUEST_FIND_FALSE_LOOP);
+        MockDialoguePort port = new MockDialoguePort(progress);
+
+        // Neither proven yet -> directional intro (2 lines, no grey checklist 3rd line)
+        Chapter1DialogueOpenPayload initial = service.openDialogue(port).orElseThrow();
+        assertEquals(Chapter1DialogueService.NODE_S3_GUIDE, initial.nodeId());
+        assertEquals(2, initial.lines().size(), "Stage 3 guide must be two concise human lines");
+        assertTrue(initial.lines().get(0).toString().contains("dialogue.s3.guide.line1"));
+        service.clearSession(PLAYER);
+
+        // Low proven, high pending -> points player up the east stone stairs
+        Chapter1RelayService relay = new Chapter1RelayService();
+        Chapter1RelayService.RelayPort relayPort = new Chapter1RelayService.RelayPort() {
+            @Override public UUID playerId() { return PLAYER; }
+            @Override public String playerName() { return "tester"; }
+            @Override public StoryProgress progress() { return progress; }
+            @Override public StoryDifficultyContext difficulty() {
+                return StoryDifficultyContext.of(StoryDifficultyTier.NORMAL, true);
+            }
+            @Override public long currentTick() { return 100L; }
+            @Override public String stationCode() { return "RLY-04"; }
+            @Override public void emitStoryEvent(ResourceLocation eventId) {}
+            @Override public void sendMessage(Component message) {}
+        };
+        relay.interact(Chapter1FixtureRole.S3_LOW_CRANK, relayPort);
+        relay.interact(Chapter1FixtureRole.S3_LOW_REMOTE_SWITCH, relayPort);
+        relay.interact(Chapter1FixtureRole.S3_LOW_CRANK, relayPort);
+
+        Chapter1DialogueOpenPayload needHigh = service.openDialogue(port).orElseThrow();
+        assertEquals(2, needHigh.lines().size());
+        assertTrue(needHigh.lines().get(0).toString().contains("dialogue.s3.guide.need_high.line1"));
+        service.clearSession(PLAYER);
+
+        // Both proven -> tells player to tap the copper block on the north console
+        relay.interact(Chapter1FixtureRole.S3_HIGH_CRANK, relayPort);
+        relay.interact(Chapter1FixtureRole.S3_HIGH_REMOTE_SWITCH, relayPort);
+        relay.interact(Chapter1FixtureRole.S3_HIGH_CRANK, relayPort);
+
+        Chapter1DialogueOpenPayload ready = service.openDialogue(port).orElseThrow();
+        assertEquals(2, ready.lines().size());
+        assertTrue(ready.lines().get(0).toString().contains("dialogue.s3.guide.ready.line1"));
+    }
+
+    @Test
     void ineligibleOrOutOfRangePlayerIsRejectedSafely() {
         Chapter1DialogueService service = new Chapter1DialogueService();
         StoryProgress ineligible = new StoryProgress();

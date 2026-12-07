@@ -121,6 +121,73 @@ public final class Chapter1RelayService {
         return true;
     }
 
+    public static boolean claimStage3EntryHint(StoryProgress progress) {
+        CompoundTag state = loadState(progress);
+        if (state.getBoolean("s3_entry_hint_shown")) {
+            return false;
+        }
+        state.putBoolean("s3_entry_hint_shown", true);
+        saveState(progress, state);
+        return true;
+    }
+
+    public static boolean claimStage3SubmitReadyPrompt(StoryProgress progress) {
+        CompoundTag state = loadState(progress);
+        if (state.getBoolean("s3_submit_ready_prompt_shown")) {
+            return false;
+        }
+        state.putBoolean("s3_submit_ready_prompt_shown", true);
+        saveState(progress, state);
+        return true;
+    }
+
+    public static boolean hasLowProof(StoryProgress progress) {
+        return loadState(progress).getBoolean("s3_low_proven");
+    }
+
+    public static boolean hasHighProof(StoryProgress progress) {
+        return loadState(progress).getBoolean("s3_high_proven");
+    }
+
+    public static boolean hasReverseProof(StoryProgress progress) {
+        return loadState(progress).getBoolean("s3_reverse_proven");
+    }
+
+    public static boolean isStage3VerdictAccepted(StoryProgress progress) {
+        return loadState(progress).getBoolean("s3_verdict_accepted");
+    }
+
+    public static boolean isStage3ReadyToSubmit(StoryProgress progress, StoryDifficultyTier tier) {
+        if (!hasLowProof(progress) || !hasHighProof(progress)) {
+            return false;
+        }
+        if (isHardOrHardcore(tier) && !hasReverseProof(progress)) {
+            return false;
+        }
+        return !isStage3VerdictAccepted(progress);
+    }
+
+    public static String stage3StateKey(StoryProgress progress, StoryDifficultyTier tier) {
+        boolean low = hasLowProof(progress);
+        boolean high = hasHighProof(progress);
+        boolean reverse = hasReverseProof(progress);
+        boolean hard = isHardOrHardcore(tier);
+        return "ch1:s3:low=" + low + ":high=" + high + ":rev=" + reverse + ":hard=" + hard;
+    }
+
+    public static String stage3StallHintLangKey(StoryProgress progress, StoryDifficultyTier tier) {
+        if (!hasLowProof(progress)) {
+            return "story.fireflymc.chapter1.s3.stall_need_low";
+        }
+        if (!hasHighProof(progress)) {
+            return "story.fireflymc.chapter1.s3.stall_need_high";
+        }
+        if (isHardOrHardcore(tier) && !hasReverseProof(progress)) {
+            return "story.fireflymc.chapter1.s3.stall_need_reverse";
+        }
+        return "story.fireflymc.chapter1.s3.stall_ready_submit";
+    }
+
     public static boolean isReceiptClaimed(StoryProgress progress) {
         return loadState(progress).getBoolean("s5_receipt_claimed");
     }
@@ -213,9 +280,14 @@ public final class Chapter1RelayService {
             case HARD, HARDCORE -> "story.fireflymc.chapter1.site.cache_board_hard";
         };
         CompoundTag state = loadState(progress);
+        boolean firstRead = !state.getBoolean("s2_board_read");
         state.putBoolean("s2_board_read", true);
         saveState(progress, state);
-        port.sendMessage(Component.translatable(key).withStyle(ChatFormatting.AQUA));
+        if (firstRead) {
+            port.sendMessage(Component.translatable(key).withStyle(ChatFormatting.AQUA));
+        } else {
+            sendThrottled(port, "s2_cache_board", Component.translatable(key).withStyle(ChatFormatting.AQUA));
+        }
         if (progress.getQuestState(Chapter1Ids.QUEST_FIRST_MEETING) == QuestState.ACTIVE) {
             port.emitStoryEvent(Chapter1Ids.EVT_S2_READ_CACHE_BOARD);
         }
@@ -223,8 +295,9 @@ public final class Chapter1RelayService {
     }
 
     private InteractionOutcome handleS2MaintenancePod(RelayPort port) {
-        port.sendMessage(Component.translatable("story.fireflymc.chapter1.site.maintenance_pod")
-            .withStyle(ChatFormatting.AQUA));
+        sendThrottled(port, "s2_maintenance_pod",
+            Component.translatable("story.fireflymc.chapter1.site.maintenance_pod")
+                .withStyle(ChatFormatting.AQUA));
         return InteractionOutcome.HANDLED_PROGRESS;
     }
 
@@ -244,17 +317,8 @@ public final class Chapter1RelayService {
         boolean bulbLit = state.getBoolean("s3_low_bulb_lit");
         saveState(port.progress(), state);
 
-        // Lowland bypass STILL echoes currentCrank even when remote is open!
+        // Lowland bypass STILL echoes currentCrank even when remote is open; device visuals are the feedback.
         port.updateLowTerminalVisuals(currentCrank, open, currentCrank, bulbLit);
-        port.sendMessage(Component.translatable(
-            "story.fireflymc.chapter1.s3.low_cutoff_toggled",
-            Component.translatable(open
-                ? "story.fireflymc.chapter1.s3.link_open"
-                : "story.fireflymc.chapter1.s3.link_closed"),
-            Component.translatable(open
-                ? "story.fireflymc.chapter1.s3.illuminator_bright"
-                : "story.fireflymc.chapter1.s3.illuminator_dark")
-        ).withStyle(ChatFormatting.AQUA));
         return InteractionOutcome.HANDLED_PROGRESS;
     }
 
@@ -277,9 +341,6 @@ public final class Chapter1RelayService {
             state.putInt("s3_low_closed_val", notch);
             saveState(port.progress(), state);
             port.updateLowTerminalVisuals(notch, false, notch, true);
-            port.sendMessage(Component.translatable(
-                "story.fireflymc.chapter1.s3.low_crank_closed", notch, notch)
-                .withStyle(ChatFormatting.AQUA));
             return InteractionOutcome.HANDLED_PROGRESS;
         }
 
@@ -301,9 +362,11 @@ public final class Chapter1RelayService {
         }
 
         saveState(port.progress(), state);
-        port.sendMessage(Component.translatable(
-            "story.fireflymc.chapter1.s3.low_crank_open_first")
-            .withStyle(ChatFormatting.YELLOW));
+        if (!state.getBoolean("s3_low_proven")) {
+            sendThrottled(port, "s3_low_need_baseline", Component.translatable(
+                "story.fireflymc.chapter1.s3.low_crank_open_first")
+                .withStyle(ChatFormatting.YELLOW));
+        }
         return InteractionOutcome.HANDLED_PROGRESS;
     }
 
@@ -314,15 +377,8 @@ public final class Chapter1RelayService {
         CompoundTag state = loadState(port.progress());
         boolean open = state.getBoolean("s3_low_remote_open");
         int crank = state.getInt("s3_low_crank");
-        port.sendMessage(Component.translatable(
-            "story.fireflymc.chapter1.s3.low_cutoff_toggled",
-            Component.translatable(open
-                ? "story.fireflymc.chapter1.s3.link_open"
-                : "story.fireflymc.chapter1.s3.link_closed"),
-            Component.translatable(open
-                ? "story.fireflymc.chapter1.s3.illuminator_bright"
-                : "story.fireflymc.chapter1.s3.illuminator_dark")
-        ).append(Component.literal(" [" + crank + "]")).withStyle(ChatFormatting.AQUA));
+        boolean bulbLit = state.getBoolean("s3_low_bulb_lit");
+        port.updateLowTerminalVisuals(crank, open, crank, bulbLit);
         return InteractionOutcome.HANDLED_PROGRESS;
     }
 
@@ -340,19 +396,9 @@ public final class Chapter1RelayService {
         boolean bulbLit = state.getBoolean("s3_high_bulb_lit");
         saveState(port.progress(), state);
 
-        // True external line drops Crystal Display to 0 while Copper Bulb retains latched state!
+        // True external line drops Crystal Display to 0 while Copper Bulb retains latched state; visuals are the feedback.
         int liveDisplay = open ? 0 : currentCrank;
         port.updateHighTerminalVisuals(currentCrank, open, liveDisplay, bulbLit);
-        port.sendMessage(Component.translatable(
-            "story.fireflymc.chapter1.s3.high_cutoff_toggled",
-            Component.translatable(open
-                ? "story.fireflymc.chapter1.s3.link_open"
-                : "story.fireflymc.chapter1.s3.link_closed"),
-            Component.translatable(open
-                ? "story.fireflymc.chapter1.s3.illuminator_bright"
-                : "story.fireflymc.chapter1.s3.illuminator_dark"),
-            liveDisplay
-        ).withStyle(ChatFormatting.AQUA));
         return InteractionOutcome.HANDLED_PROGRESS;
     }
 
@@ -375,9 +421,6 @@ public final class Chapter1RelayService {
             state.putBoolean("s3_high_bulb_lit", true);
             saveState(port.progress(), state);
             port.updateHighTerminalVisuals(notch, false, notch, true);
-            port.sendMessage(Component.translatable(
-                "story.fireflymc.chapter1.s3.high_crank_closed", notch, notch)
-                .withStyle(ChatFormatting.AQUA));
             return InteractionOutcome.HANDLED_PROGRESS;
         }
 
@@ -400,12 +443,11 @@ public final class Chapter1RelayService {
         }
 
         saveState(port.progress(), state);
-        port.sendMessage(Component.translatable(
-            "story.fireflymc.chapter1.s3.high_cutoff_toggled",
-            Component.translatable("story.fireflymc.chapter1.s3.link_open"),
-            Component.translatable("story.fireflymc.chapter1.s3.illuminator_bright"),
-            0
-        ).withStyle(ChatFormatting.YELLOW));
+        if (!state.getBoolean("s3_high_proven")) {
+            sendThrottled(port, "s3_high_need_baseline", Component.translatable(
+                "story.fireflymc.chapter1.s3.high_crank_open_first")
+                .withStyle(ChatFormatting.YELLOW));
+        }
         return InteractionOutcome.HANDLED_PROGRESS;
     }
 
@@ -415,17 +457,10 @@ public final class Chapter1RelayService {
         }
         CompoundTag state = loadState(port.progress());
         boolean open = state.getBoolean("s3_high_remote_open");
-        int liveDisplay = open ? 0 : state.getInt("s3_high_crank");
-        port.sendMessage(Component.translatable(
-            "story.fireflymc.chapter1.s3.high_cutoff_toggled",
-            Component.translatable(open
-                ? "story.fireflymc.chapter1.s3.link_open"
-                : "story.fireflymc.chapter1.s3.link_closed"),
-            Component.translatable(open
-                ? "story.fireflymc.chapter1.s3.illuminator_bright"
-                : "story.fireflymc.chapter1.s3.illuminator_dark"),
-            liveDisplay
-        ).withStyle(ChatFormatting.AQUA));
+        int crank = state.getInt("s3_high_crank");
+        boolean bulbLit = state.getBoolean("s3_high_bulb_lit");
+        int liveDisplay = open ? 0 : crank;
+        port.updateHighTerminalVisuals(crank, open, liveDisplay, bulbLit);
         return InteractionOutcome.HANDLED_PROGRESS;
     }
 
@@ -438,8 +473,9 @@ public final class Chapter1RelayService {
         }
         CompoundTag state = loadState(port.progress());
         if (!state.getBoolean("s3_low_proven") || !state.getBoolean("s3_high_proven")) {
-            port.sendMessage(Component.translatable("story.fireflymc.chapter1.s3.reverse_need_both")
-                .withStyle(ChatFormatting.YELLOW));
+            sendThrottled(port, "s3_reverse_need_both",
+                Component.translatable("story.fireflymc.chapter1.s3.reverse_need_both")
+                    .withStyle(ChatFormatting.YELLOW));
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
         if (state.getBoolean("s3_reverse_proven")) {
@@ -768,13 +804,13 @@ public final class Chapter1RelayService {
         CompoundTag state = loadState(port.progress());
         syncHostVisuals(state, port);
         if (!state.getString("s4_fault_code").isEmpty()) {
-            port.sendMessage(Component.translatable(
-                "story.fireflymc.chapter1.s4.fault_locked", state.getString("s4_fault_code"))
+            sendThrottled(port, "s4_fault_locked:" + state.getString("s4_fault_code"), Component.translatable(
+                "story.fireflymc.chapter1.s4.fault_locked", localizedFaultName(state.getString("s4_fault_code")))
                 .withStyle(ChatFormatting.RED));
             return InteractionOutcome.HANDLED_PROGRESS;
         }
         int notch = state.getInt("s4_last_cal_notch");
-        port.sendMessage(Component.translatable(
+        sendThrottled(port, "s4_readout_status", Component.translatable(
             "story.fireflymc.chapter1.s4.readout_status",
             port.stationCode(),
             state.getInt("s4_bus_target") == 2 ? notch : 0,
@@ -791,7 +827,7 @@ public final class Chapter1RelayService {
         Component tone = Component.translatable("story.fireflymc.chapter1.s5.speaker_tone")
             .withStyle(ChatFormatting.GRAY);
         port.emitSpeakerPulse(tone);
-        port.sendMessage(tone);
+        sendThrottled(port, "s5_speaker", tone);
         // Intentionally NEVER advances receipt verification or emits any story event!
         return InteractionOutcome.HANDLED_PROGRESS;
     }
@@ -802,7 +838,7 @@ public final class Chapter1RelayService {
         }
         CompoundTag state = loadState(port.progress());
         if (!state.getBoolean("s4_formal_sent")) {
-            port.sendMessage(Component.translatable("story.fireflymc.chapter1.s5.receipt_need_send")
+            sendThrottled(port, "s5_need_send", Component.translatable("story.fireflymc.chapter1.s5.receipt_need_send")
                 .withStyle(ChatFormatting.YELLOW));
             return InteractionOutcome.HANDLED_FAILED_TRY;
         }
@@ -810,7 +846,7 @@ public final class Chapter1RelayService {
         state.putBoolean("s5_inspected_receipt", false);
         saveState(port.progress(), state);
         String seqStr = String.format("%04d", state.getInt("s4_send_sequence"));
-        port.sendMessage(Component.translatable(
+        sendThrottled(port, "s5_stale_cache", Component.translatable(
             "story.fireflymc.chapter1.s5.stale_cache_rejected", port.stationCode(), seqStr)
             .withStyle(ChatFormatting.RED));
         return InteractionOutcome.HANDLED_FAILED_TRY;
@@ -929,11 +965,17 @@ public final class Chapter1RelayService {
         String code = state.getString("s4_fault_code");
         if (!code.isEmpty()) {
             sendThrottled(port, "s4_fault_locked:" + code, Component.translatable(
-                "story.fireflymc.chapter1.s4.fault_locked", code)
+                "story.fireflymc.chapter1.s4.fault_locked", localizedFaultName(code))
                 .withStyle(ChatFormatting.RED));
             return true;
         }
         return false;
+    }
+
+    private static Component localizedFaultName(String faultCode) {
+        return Component.translatable(FAULT_BACKFEED.equals(faultCode)
+            ? "story.fireflymc.chapter1.s4.fault_name_backfeed"
+            : "story.fireflymc.chapter1.s4.fault_name_voltage_loss");
     }
 
     private void maybeEmitIsolateAndBus(CompoundTag state, RelayPort port) {
