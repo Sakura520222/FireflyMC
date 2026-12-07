@@ -46,7 +46,10 @@ public final class FireflyNpcService {
     @Nullable
     private String activeAnimation;
     private long animationStopTick = -1L;
-    private String activeYsmModelId = Chapter1Ids.YSM_FIREFLY_MODEL_ID;
+    @Nullable
+    private String ysmModelIdOverride;
+    @Nullable
+    private String ysmTextureOverride;
 
     public boolean isTouhouLittleMaidInstalled() {
         return BuiltInRegistries.ENTITY_TYPE.containsKey(Chapter1Ids.MOD_TLM_MAID);
@@ -63,12 +66,38 @@ public final class FireflyNpcService {
     /** Allows overriding the runtime YSM model ID if YSM normalizes a custom package name. */
     public void setYsmModelId(String modelId) {
         if (modelId != null && !modelId.isBlank()) {
-            this.activeYsmModelId = modelId;
+            this.ysmModelIdOverride = modelId;
         }
     }
 
     public String ysmModelId() {
-        return activeYsmModelId;
+        if (ysmModelIdOverride != null && !ysmModelIdOverride.isBlank()) {
+            return ysmModelIdOverride;
+        }
+        try {
+            String configured = firefly520.fireflymc.ServerConfig.SERVER.chapter1FireflyYsmModelId.get();
+            if (configured != null && !configured.isBlank()) {
+                return configured;
+            }
+        } catch (IllegalStateException ignored) {
+            // ServerConfig not bound in isolated unit tests.
+        }
+        return Chapter1Ids.YSM_FIREFLY_MODEL_ID;
+    }
+
+    public String ysmTexture() {
+        if (ysmTextureOverride != null && !ysmTextureOverride.isBlank()) {
+            return ysmTextureOverride;
+        }
+        try {
+            String configured = firefly520.fireflymc.ServerConfig.SERVER.chapter1FireflyYsmTexture.get();
+            if (configured != null && !configured.isBlank()) {
+                return configured;
+            }
+        } catch (IllegalStateException ignored) {
+            // ServerConfig not bound in isolated unit tests.
+        }
+        return Chapter1Ids.YSM_FIREFLY_TEXTURE;
     }
 
     public Optional<String> activeAnimation() {
@@ -292,12 +321,14 @@ public final class FireflyNpcService {
             String currentId = (String) getModelIdMethod.invoke(maid);
             String currentTex = (String) getTextureMethod.invoke(maid);
 
+            String desiredModelId = ysmModelId();
+            String desiredTexture = ysmTexture();
             if (!alreadyYsm) {
                 maidClass.getMethod("setIsYsmModel", boolean.class).invoke(maid, true);
             }
-            if (!activeYsmModelId.equals(currentId) || !Chapter1Ids.YSM_FIREFLY_TEXTURE.equals(currentTex)) {
+            if (!desiredModelId.equals(currentId) || !desiredTexture.equals(currentTex)) {
                 maidClass.getMethod("setYsmModel", String.class, String.class, Component.class)
-                    .invoke(maid, activeYsmModelId, Chapter1Ids.YSM_FIREFLY_TEXTURE, displayName);
+                    .invoke(maid, desiredModelId, desiredTexture, displayName);
             }
         } catch (ReflectiveOperationException exception) {
             FireflyMCMod.LOGGER.warn(

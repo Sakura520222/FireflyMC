@@ -24,6 +24,8 @@ public class ServerConfig {
         public final ModConfigSpec.IntValue itemCleanupWarningSeconds;
         public final ModConfigSpec.IntValue itemCleanupCountdownSeconds;
         public final ModConfigSpec.BooleanValue storyEnabled;
+        public final ModConfigSpec.ConfigValue<String> chapter1FireflyYsmModelId;
+        public final ModConfigSpec.ConfigValue<String> chapter1FireflyYsmTexture;
 
         // 玩家密码验证配置
         public final ModConfigSpec.BooleanValue playerAuthEnabled;
@@ -73,6 +75,16 @@ public class ServerConfig {
                     .comment("是否启用剧情引擎（关闭时不阻止定义加载，重新启用后自动调和进度）")
                     .translation("fireflymc.config.server.story_enabled")
                     .define("storyEnabled", true);
+
+            chapter1FireflyYsmModelId = builder
+                    .comment("第一章流萤 NPC 使用的 YSM 模型 ID（默认对应春日手信原包 流萤-春日手信v1.0.ysm）")
+                    .translation("fireflymc.config.server.chapter1_firefly_ysm_model_id")
+                    .define("chapter1FireflyYsmModelId", "流萤-春日手信v1.0");
+
+            chapter1FireflyYsmTexture = builder
+                    .comment("第一章流萤 NPC 使用的 YSM 材质名（默认 default）")
+                    .translation("fireflymc.config.server.chapter1_firefly_ysm_texture")
+                    .define("chapter1FireflyYsmTexture", "default");
 
             builder.pop();
 
