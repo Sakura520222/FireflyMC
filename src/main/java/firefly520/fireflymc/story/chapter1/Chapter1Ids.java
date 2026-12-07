@@ -102,6 +102,13 @@ public final class Chapter1Ids {
     public static final String YSM_FIREFLY_MODEL_FILE = YSM_FIREFLY_MODEL_ID + ".ysm";
     public static final String YSM_FIREFLY_RESOURCE_PATH =
         "/assets/fireflymc/ysm/" + YSM_FIREFLY_MODEL_FILE;
+    public static final String YSM_FIREFLY_MANIFEST_RESOURCE_PATH =
+        "/assets/fireflymc/ysm/manifest.json";
+    public static final String YSM_FIREFLY_MODEL_VERSION = "1.0.0";
+    public static final int YSM_FIREFLY_MODEL_REVISION = 1;
+    public static final String YSM_FIREFLY_MODEL_SHA256 =
+        "d3a3b02af38b2484f9ebb55edd01f38e97835a44b3865f69940d78f60d2cbe1a";
+    public static final long YSM_FIREFLY_MODEL_BYTES = 410_089L;
     public static final String YSM_FIREFLY_TEXTURE = "default";
 
     private static ResourceLocation id(String path) {
