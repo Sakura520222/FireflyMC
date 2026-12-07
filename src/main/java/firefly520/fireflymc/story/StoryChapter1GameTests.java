@@ -111,10 +111,30 @@ public final class StoryChapter1GameTests {
 
                 // If Supplementaries is loaded, verify real Supplementaries blocks were placed!
                 if (firefly520.fireflymc.story.chapter1.Chapter1Blocks.isSupplementariesInstalled()) {
+                    BlockPos boardPos = bound.posOf(Chapter1FixtureRole.S2_CACHE_BOARD).orElseThrow();
                     BlockPos crankPos = bound.posOf(Chapter1FixtureRole.S3_LOW_CRANK).orElseThrow();
                     BlockPos illumPos = bound.posOf(Chapter1FixtureRole.S3_LOW_ILLUMINATOR).orElseThrow();
                     BlockPos cogPos = bound.posOf(Chapter1FixtureRole.S4_COG_COUPLER).orElseThrow();
                     BlockPos speakerPos = bound.posOf(Chapter1FixtureRole.S5_SPEAKER).orElseThrow();
+                    helper.assertValueEqual(
+                        net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(
+                            overworld.getBlockState(boardPos).getBlock()),
+                        Chapter1Ids.MOD_SUPP_NOTICE_BOARD,
+                        "Supplementaries Notice Board must be placed when mod is installed"
+                    );
+                    net.minecraft.world.level.block.entity.BlockEntity boardBe = overworld.getBlockEntity(boardPos);
+                    helper.assertTrue(boardBe instanceof net.minecraft.world.Container,
+                        "Supplementaries NoticeBoardBlockTile must implement Container");
+                    ItemStack boardBook = ((net.minecraft.world.Container) boardBe).getItem(0);
+                    helper.assertTrue(boardBook.is(Items.WRITTEN_BOOK),
+                        "Notice Board must hold the populated RLY-04 Cache Log written book");
+                    boolean waxed = firefly520.fireflymc.story.chapter1.ServerSafeMemberAccess.invokeVirtual(
+                        boardBe,
+                        "isWaxed",
+                        java.lang.invoke.MethodType.methodType(boolean.class),
+                        Boolean.class
+                    ).orElse(false);
+                    helper.assertTrue(waxed, "NoticeBoardBlockTile must be waxed via server-safe MethodHandle");
                     helper.assertValueEqual(
                         net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(
                             overworld.getBlockState(crankPos).getBlock()),
@@ -442,7 +462,17 @@ public final class StoryChapter1GameTests {
                     "Missing YSM soft dependency must skip reload cleanly");
             }
 
-            // 4. Config toggle off skips extraction even when file is missing
+            // 4. Valid custom YSGP archive on disk is preserved and not overwritten by bundled model
+            byte[] customYsgp = "\uFEFFYSGP\r\n<name> custom-newer-test".getBytes(StandardCharsets.UTF_8);
+            Files.write(target, customYsgp);
+            var preserved = runtime.extractYsmModel(server);
+            helper.assertValueEqual(preserved.status(),
+                Chapter1YsmModelExtractor.ExtractionStatus.SKIPPED_NEWER_OR_CUSTOM,
+                "Valid custom/newer YSGP archive must not be overwritten");
+            helper.assertTrue(Arrays.equals(customYsgp, Files.readAllBytes(target)),
+                "Preserved custom YSGP bytes must remain untouched");
+
+            // 5. Config toggle off skips extraction even when file is missing
             ServerConfig.SERVER.chapter1AutoExtractYsmModel.set(false);
             Files.deleteIfExists(target);
             var disabled = runtime.extractYsmModel(server);
@@ -456,9 +486,170 @@ public final class StoryChapter1GameTests {
             return;
         } finally {
             ServerConfig.SERVER.chapter1AutoExtractYsmModel.set(originalToggle);
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException ignored) {
+            }
             Chapter1Runtime.instance().extractYsmModel(server);
         }
         helper.succeed();
+    }
+
+    @GameTest(template = "story_empty", batch = "story-chapter1-normal", timeoutTicks = 200)
+    public static void noticeBoardPopulatesBookSafelyInDedicatedServerMode(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos boardPos = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlock(
+            boardPos,
+            firefly520.fireflymc.story.chapter1.Chapter1Blocks.withHorizontalFacing(
+                firefly520.fireflymc.story.chapter1.Chapter1Blocks.noticeBoard(),
+                net.minecraft.core.Direction.SOUTH
+            ),
+            net.minecraft.world.level.block.Block.UPDATE_ALL
+        );
+        firefly520.fireflymc.story.chapter1.Chapter1Blocks.populateNoticeBoard(
+            level,
+            boardPos,
+            "RLY-04 Cache Log",
+            "Relay Archive",
+            java.util.List.of("Page 1", "Page 2")
+        );
+
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(boardPos);
+        helper.assertTrue(be != null, "Notice board block entity must exist");
+        if (firefly520.fireflymc.story.chapter1.Chapter1Blocks.isSupplementariesInstalled()) {
+            helper.assertTrue(be instanceof net.minecraft.world.Container,
+                "Supplementaries NoticeBoardBlockTile must implement Container");
+            ItemStack item = ((net.minecraft.world.Container) be).getItem(0);
+            helper.assertTrue(item.is(Items.WRITTEN_BOOK),
+                "Supplementaries NoticeBoardBlockTile must contain populated written book");
+            boolean waxed = firefly520.fireflymc.story.chapter1.ServerSafeMemberAccess.invokeVirtual(
+                be,
+                "isWaxed",
+                java.lang.invoke.MethodType.methodType(boolean.class),
+                Boolean.class
+            ).orElse(false);
+            helper.assertTrue(waxed, "NoticeBoardBlockTile must be waxed without invoking Class.getMethod");
+        } else {
+            helper.assertTrue(be instanceof net.minecraft.world.level.block.entity.LecternBlockEntity,
+                "Vanilla fallback must use LecternBlockEntity");
+            ItemStack item = ((net.minecraft.world.level.block.entity.LecternBlockEntity) be).getBook();
+            helper.assertTrue(item.is(Items.WRITTEN_BOOK),
+                "Vanilla LecternBlockEntity fallback must hold the populated written book");
+        }
+        verifyDedicatedServerNoClientMaterialResolution(helper);
+        helper.succeed();
+    }
+
+    /**
+     * Simulates a real Dedicated Server JVM (blocking {@code net.minecraft.client.*}) inside the
+     * GameTest server by dynamically defining a {@code NoticeBoardBlockTile}-shaped class via ASM
+     * with an unrelated method returning {@code net/minecraft/client/resources/model/Material}.
+     * Proves {@code Class.getMethod} throws {@link NoClassDefFoundError} while
+     * {@link firefly520.fireflymc.story.chapter1.ServerSafeMemberAccess} succeeds.
+     */
+    private static void verifyDedicatedServerNoClientMaterialResolution(GameTestHelper helper) {
+        String binaryName = "firefly520.fireflymc.story.DedicatedServerNoticeBoardProbe";
+        String internalName = binaryName.replace('.', '/');
+        String missingClientDescriptor = "()L" + "net/minecraft/" + "client/resources/model/Material;";
+        org.objectweb.asm.ClassWriter cw = new org.objectweb.asm.ClassWriter(
+            org.objectweb.asm.ClassWriter.COMPUTE_FRAMES);
+        cw.visit(
+            org.objectweb.asm.Opcodes.V21,
+            org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_FINAL,
+            internalName,
+            null,
+            "java/lang/Object",
+            null
+        );
+        cw.visitField(org.objectweb.asm.Opcodes.ACC_PRIVATE, "waxed", "Z", null, null).visitEnd();
+
+        var ctor = cw.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        ctor.visitCode();
+        ctor.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0);
+        ctor.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        ctor.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+        ctor.visitMaxs(1, 1);
+        ctor.visitEnd();
+
+        var getCachedPattern = cw.visitMethod(
+            org.objectweb.asm.Opcodes.ACC_PUBLIC, "getCachedPattern", missingClientDescriptor, null, null);
+        getCachedPattern.visitCode();
+        getCachedPattern.visitInsn(org.objectweb.asm.Opcodes.ACONST_NULL);
+        getCachedPattern.visitInsn(org.objectweb.asm.Opcodes.ARETURN);
+        getCachedPattern.visitMaxs(1, 1);
+        getCachedPattern.visitEnd();
+
+        var setWaxed = cw.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, "setWaxed", "(Z)V", null, null);
+        setWaxed.visitCode();
+        setWaxed.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0);
+        setWaxed.visitVarInsn(org.objectweb.asm.Opcodes.ILOAD, 1);
+        setWaxed.visitFieldInsn(org.objectweb.asm.Opcodes.PUTFIELD, internalName, "waxed", "Z");
+        setWaxed.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+        setWaxed.visitMaxs(2, 2);
+        setWaxed.visitEnd();
+
+        var isWaxed = cw.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, "isWaxed", "()Z", null, null);
+        isWaxed.visitCode();
+        isWaxed.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0);
+        isWaxed.visitFieldInsn(org.objectweb.asm.Opcodes.GETFIELD, internalName, "waxed", "Z");
+        isWaxed.visitInsn(org.objectweb.asm.Opcodes.IRETURN);
+        isWaxed.visitMaxs(1, 1);
+        isWaxed.visitEnd();
+        cw.visitEnd();
+
+        byte[] bytecode = cw.toByteArray();
+        String clientPrefix = "net.minecraft." + "client.";
+        ClassLoader dedicatedLoader = new ClassLoader(StoryChapter1GameTests.class.getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (name.startsWith(clientPrefix)) {
+                    throw new ClassNotFoundException("Dedicated server has no client class: " + name);
+                }
+                if (name.equals(binaryName)) {
+                    Class<?> loaded = findLoadedClass(name);
+                    if (loaded != null) {
+                        return loaded;
+                    }
+                    Class<?> defined = defineClass(name, bytecode, 0, bytecode.length);
+                    if (resolve) {
+                        resolveClass(defined);
+                    }
+                    return defined;
+                }
+                return super.loadClass(name, resolve);
+            }
+        };
+        try {
+            Class<?> isolated = Class.forName(binaryName, true, dedicatedLoader);
+            Object probe = isolated.getDeclaredConstructor().newInstance();
+
+            boolean getMethodCrashed = false;
+            try {
+                isolated.getMethod("setWaxed", boolean.class);
+            } catch (NoClassDefFoundError expected) {
+                getMethodCrashed = true;
+            }
+            helper.assertTrue(getMethodCrashed,
+                "Eager Class.getMethod must fail with NoClassDefFoundError when client classes are blocked");
+
+            boolean invoked = firefly520.fireflymc.story.chapter1.ServerSafeMemberAccess.invokeVoid(
+                probe,
+                "setWaxed",
+                java.lang.invoke.MethodType.methodType(void.class, boolean.class),
+                true
+            );
+            helper.assertTrue(invoked, "ServerSafeMemberAccess must invoke setWaxed without client classes");
+            boolean waxed = firefly520.fireflymc.story.chapter1.ServerSafeMemberAccess.invokeVirtual(
+                probe,
+                "isWaxed",
+                java.lang.invoke.MethodType.methodType(boolean.class),
+                Boolean.class
+            ).orElse(false);
+            helper.assertTrue(waxed, "Dedicated-server-isolated setWaxed(true) must take effect");
+        } catch (ReflectiveOperationException exception) {
+            helper.fail("Failed dedicated-server isolation probe: " + exception.getMessage());
+        }
     }
 
     private static void completePersonalPrologue(ServerPlayer player) {

@@ -216,4 +216,139 @@ class Chapter1YsmModelExtractorTest {
         ));
         assertEquals(Chapter1YsmModelExtractor.ExtractionStatus.FAILED, ioErrorRes.status());
     }
+
+    @Test
+    void bundledManifestMatchesBundledResourceSha256SizeAndYsgpHeader() throws IOException {
+        Chapter1YsmModelExtractor.BundledModelSpec spec =
+            Chapter1YsmModelExtractor.loadBundledModelSpec();
+        assertEquals(Chapter1Ids.YSM_FIREFLY_MODEL_ID, spec.modelId());
+        assertEquals(Chapter1Ids.YSM_FIREFLY_MODEL_FILE, spec.fileName());
+        assertEquals(Chapter1Ids.YSM_FIREFLY_MODEL_VERSION, spec.version());
+        assertEquals(Chapter1Ids.YSM_FIREFLY_MODEL_REVISION, spec.revision());
+        assertEquals(Chapter1Ids.YSM_FIREFLY_MODEL_SHA256, spec.expectedSha256());
+        assertEquals(Chapter1Ids.YSM_FIREFLY_MODEL_BYTES, spec.expectedByteLength());
+        assertTrue(spec.requireYsgpHeader());
+
+        try (InputStream stream =
+            Chapter1YsmModelExtractor.class.getResourceAsStream(Chapter1Ids.YSM_FIREFLY_RESOURCE_PATH)) {
+            assertNotNull(stream);
+            byte[] bytes = stream.readAllBytes();
+            assertEquals(spec.expectedByteLength(), bytes.length);
+            assertTrue(Chapter1YsmModelExtractor.hasValidYsmArchiveHeader(bytes));
+        }
+
+        var result = Chapter1YsmModelExtractor.extractAndReload(
+            tempDir.resolve("manifest-verify"),
+            true,
+            () -> Chapter1YsmModelExtractor.class.getResourceAsStream(Chapter1Ids.YSM_FIREFLY_RESOURCE_PATH),
+            () -> false,
+            () -> true,
+            spec
+        );
+        assertEquals(Chapter1YsmModelExtractor.ExtractionStatus.WRITTEN, result.status());
+        Path metadataPath = Chapter1YsmModelExtractor.resolveMetadataPath(tempDir.resolve("manifest-verify"));
+        var metadata = Chapter1YsmModelExtractor.readMetadata(metadataPath).orElseThrow();
+        assertEquals(spec.version(), metadata.version());
+        assertEquals(spec.revision(), metadata.revision());
+        assertEquals(spec.expectedSha256(), metadata.sha256());
+        // Metadata must live under config/fireflymc/, never inside config/yes_steve_model/custom/
+        assertNotEquals(result.targetPath().getParent(), metadataPath.getParent());
+    }
+
+    @Test
+    void rejectsCorruptedBundledResourceBeforeTouchingDisk() {
+        byte[] badBytes = "not-a-valid-ysm".getBytes(StandardCharsets.UTF_8);
+        var strictSpec = new Chapter1YsmModelExtractor.BundledModelSpec(
+            Chapter1Ids.YSM_FIREFLY_MODEL_ID,
+            Chapter1Ids.YSM_FIREFLY_MODEL_FILE,
+            "1.0.0",
+            1,
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            badBytes.length,
+            true
+        );
+
+        Path root = tempDir.resolve("corrupt-bundle");
+        var result = Chapter1YsmModelExtractor.extractAndReload(
+            root,
+            true,
+            () -> new ByteArrayInputStream(badBytes),
+            () -> true,
+            () -> true,
+            strictSpec
+        );
+        assertEquals(Chapter1YsmModelExtractor.ExtractionStatus.FAILED, result.status());
+        assertFalse(Files.exists(result.targetPath()));
+    }
+
+    @Test
+    void doesNotOverwriteNewerManagedVersionOnDowngrade() throws IOException {
+        Path root = tempDir.resolve("downgrade-guard");
+        byte[] v2Bytes = "\uFEFFYSGP\r\n<name> v2-model".getBytes(StandardCharsets.UTF_8);
+        byte[] v1Bytes = "\uFEFFYSGP\r\n<name> v1-old-model".getBytes(StandardCharsets.UTF_8);
+        var v2Spec = new Chapter1YsmModelExtractor.BundledModelSpec(
+            Chapter1Ids.YSM_FIREFLY_MODEL_ID, Chapter1Ids.YSM_FIREFLY_MODEL_FILE, "2.0.0", 2, null, -1L, true);
+        var v1Spec = new Chapter1YsmModelExtractor.BundledModelSpec(
+            Chapter1Ids.YSM_FIREFLY_MODEL_ID, Chapter1Ids.YSM_FIREFLY_MODEL_FILE, "1.0.0", 1, null, -1L, true);
+
+        var first = Chapter1YsmModelExtractor.extractAndReload(
+            root, true, () -> new ByteArrayInputStream(v2Bytes), () -> true, () -> true, v2Spec);
+        assertEquals(Chapter1YsmModelExtractor.ExtractionStatus.WRITTEN, first.status());
+
+        AtomicInteger reloadCalls = new AtomicInteger();
+        var downgradeAttempt = Chapter1YsmModelExtractor.extractAndReload(
+            root,
+            true,
+            () -> new ByteArrayInputStream(v1Bytes),
+            () -> true,
+            () -> {
+                reloadCalls.incrementAndGet();
+                return true;
+            },
+            v1Spec
+        );
+        assertEquals(Chapter1YsmModelExtractor.ExtractionStatus.SKIPPED_NEWER_OR_CUSTOM, downgradeAttempt.status());
+        assertEquals(Chapter1YsmModelExtractor.ReloadStatus.NOT_NEEDED, downgradeAttempt.reloadStatus());
+        assertEquals(0, reloadCalls.get());
+        assertArrayEquals(v2Bytes, Files.readAllBytes(first.targetPath()));
+        assertEquals(2, Chapter1YsmModelExtractor.readMetadata(
+            Chapter1YsmModelExtractor.resolveMetadataPath(root)).orElseThrow().revision());
+    }
+
+    @Test
+    void preservesValidCustomAdminYsmModelAndUpgradesOnlyManagedOlderRevision() throws IOException {
+        Path root = tempDir.resolve("custom-vs-upgrade");
+        byte[] v1Bytes = "\uFEFFYSGP\r\n<name> v1-managed".getBytes(StandardCharsets.UTF_8);
+        byte[] v2Bytes = "\uFEFFYSGP\r\n<name> v2-managed".getBytes(StandardCharsets.UTF_8);
+        byte[] customBytes = "YSGP\r\n<name> admin-custom-patched".getBytes(StandardCharsets.UTF_8);
+        var v1Spec = new Chapter1YsmModelExtractor.BundledModelSpec(
+            Chapter1Ids.YSM_FIREFLY_MODEL_ID, Chapter1Ids.YSM_FIREFLY_MODEL_FILE, "1.0.0", 1, null, -1L, true);
+        var v2Spec = new Chapter1YsmModelExtractor.BundledModelSpec(
+            Chapter1Ids.YSM_FIREFLY_MODEL_ID, Chapter1Ids.YSM_FIREFLY_MODEL_FILE, "2.0.0", 2, null, -1L, true);
+
+        // 1. Extract managed rev 1 -> upgrade to managed rev 2 succeeds atomically
+        var first = Chapter1YsmModelExtractor.extractAndReload(
+            root, true, () -> new ByteArrayInputStream(v1Bytes), () -> true, () -> true, v1Spec);
+        assertEquals(Chapter1YsmModelExtractor.ExtractionStatus.WRITTEN, first.status());
+        var upgraded = Chapter1YsmModelExtractor.extractAndReload(
+            root, true, () -> new ByteArrayInputStream(v2Bytes), () -> true, () -> true, v2Spec);
+        assertEquals(Chapter1YsmModelExtractor.ExtractionStatus.UPDATED, upgraded.status());
+        assertArrayEquals(v2Bytes, Files.readAllBytes(first.targetPath()));
+
+        // 2. Admin replaces file with a valid custom YSGP archive -> preserved even on higher rev check
+        Files.write(first.targetPath(), customBytes);
+        var v3Spec = new Chapter1YsmModelExtractor.BundledModelSpec(
+            Chapter1Ids.YSM_FIREFLY_MODEL_ID, Chapter1Ids.YSM_FIREFLY_MODEL_FILE, "3.0.0", 3, null, -1L, true);
+        var preserved = Chapter1YsmModelExtractor.extractAndReload(
+            root, true, () -> new ByteArrayInputStream(v2Bytes), () -> true, () -> true, v3Spec);
+        assertEquals(Chapter1YsmModelExtractor.ExtractionStatus.SKIPPED_NEWER_OR_CUSTOM, preserved.status());
+        assertArrayEquals(customBytes, Files.readAllBytes(first.targetPath()));
+
+        // 3. Truncated/corrupted non-YSGP file is still repaired cleanly
+        Files.write(first.targetPath(), "corrupted".getBytes(StandardCharsets.UTF_8));
+        var repaired = Chapter1YsmModelExtractor.extractAndReload(
+            root, true, () -> new ByteArrayInputStream(v2Bytes), () -> true, () -> true, v2Spec);
+        assertEquals(Chapter1YsmModelExtractor.ExtractionStatus.UPDATED, repaired.status());
+        assertArrayEquals(v2Bytes, Files.readAllBytes(first.targetPath()));
+    }
 }
