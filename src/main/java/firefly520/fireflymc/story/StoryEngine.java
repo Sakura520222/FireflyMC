@@ -24,6 +24,8 @@ import firefly520.fireflymc.story.progress.RequirementProgressKey;
 import firefly520.fireflymc.story.progress.StoryAttachments;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import firefly520.fireflymc.story.progress.WorldStoryState;
+import firefly520.fireflymc.story.chapter1.Chapter1Entry;
+import firefly520.fireflymc.story.chapter1.Chapter1Ids;
 import firefly520.fireflymc.story.prologue.PrologueMigration;
 import firefly520.fireflymc.story.prologue.PrologueRuntime;
 import firefly520.fireflymc.story.sync.StorySyncService;
@@ -425,6 +427,7 @@ public final class StoryEngine {
             );
             replaySignals(transaction, signals, queue);
             advanceOutgoingQuests(transaction, quest, queue, work::add);
+            maybeActivateChapter1Entry(transaction, work::add);
             work.forEach(queue::enqueue);
             if (!queue.drain()) {
                 LOGGER.error(
@@ -1122,6 +1125,7 @@ public final class StoryEngine {
         boolean difficultyKeyChanged = !currentSnapshot.quests().isEmpty()
             && progress.setLastDifficultyKey(currentDifficultyKey);
         boolean migrated = PrologueMigration.migrateIfNeeded(progress, currentSnapshot);
+        boolean chapter1Unlocked = Chapter1Entry.activateIfEligible(progress, currentSnapshot);
         progress.reconcile(currentSnapshot);
         for (ResourceLocation initial : currentSnapshot.graph().initialQuests()) {
             if (currentSnapshot.quests().containsKey(initial)
@@ -1138,7 +1142,7 @@ public final class StoryEngine {
         runTransaction(
             context,
             progress.activeQuests(),
-            migrated || difficultyKeyChanged || !before.equals(ProgressFingerprint.of(progress)),
+            migrated || chapter1Unlocked || difficultyKeyChanged || !before.equals(ProgressFingerprint.of(progress)),
             false
         );
         if (difficultyDriftedWhileOffline && !progress.activeQuests().isEmpty()) {
@@ -1304,6 +1308,7 @@ public final class StoryEngine {
             );
             replaySignals(context, signals, queue);
             advanceOutgoingQuests(context, questId, queue, queue::enqueue);
+            maybeActivateChapter1Entry(context, queue::enqueue);
         } catch (RuntimeException exception) {
             LOGGER.error(
                 "Story quest transaction failed; completed state is not rolled back: "
@@ -1313,6 +1318,17 @@ public final class StoryEngine {
                 currentSnapshot.revision(),
                 exception
             );
+        }
+    }
+
+    private <P> void maybeActivateChapter1Entry(
+        TransactionContext<P> context,
+        Consumer<ResourceLocation> enqueueTarget
+    ) {
+        if (Chapter1Entry.activateIfEligible(context.progress(), context.snapshot())) {
+            activeTransactionPlayerMutated = true;
+            activateWatch(context, Chapter1Ids.QUEST_FIND_STATION);
+            enqueueTarget.accept(Chapter1Ids.QUEST_FIND_STATION);
         }
     }
 

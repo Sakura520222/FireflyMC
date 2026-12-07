@@ -1,0 +1,63 @@
+{
+  "chapter": "fireflymc:chapter1",
+  "title": { "translate": "story.fireflymc.chapter1.find_false_loop" },
+  "subtitle": { "translate": "story.fireflymc.chapter1.find_false_loop.subtitle" },
+  "description": [
+    { "translate": "story.fireflymc.chapter1.find_false_loop.desc" }
+  ],
+  "icon": "minecraft:copper_bulb",
+  "initial": false,
+  "requirements": [
+    {
+      "id": "low_loopback_proof",
+      "state_version": 1,
+      "label": { "translate": "story.fireflymc.chapter1.req.s3.low_loopback_proof" },
+      "type": "fireflymc:custom_event",
+      "event": "fireflymc:chapter1/s3_low_loopback_proof",
+      "count": 1
+    },
+    {
+      "id": "high_external_proof",
+      "state_version": 1,
+      "label": { "translate": "story.fireflymc.chapter1.req.s3.high_external_proof" },
+      "type": "fireflymc:custom_event",
+      "event": "fireflymc:chapter1/s3_high_external_proof",
+      "count": 1
+    },
+    {
+      "id": "submit_verdict",
+      "state_version": 1,
+      "label": { "translate": "story.fireflymc.chapter1.req.s3.submit_verdict" },
+      "type": "fireflymc:custom_event",
+      "event": "fireflymc:chapter1/s3_submit_verdict",
+      "count": 1
+    }
+  ],
+  "difficulty_hints": {
+    "peaceful": { "translate": "story.fireflymc.chapter1.find_false_loop.hint.peaceful" },
+    "easy": { "translate": "story.fireflymc.chapter1.find_false_loop.hint.easy" },
+    "normal": { "translate": "story.fireflymc.chapter1.find_false_loop.hint.normal" },
+    "hard": { "translate": "story.fireflymc.chapter1.find_false_loop.hint.hard" }
+  },
+  "difficulty_requirements": {
+    "peaceful": [],
+    "easy": [],
+    "normal": [],
+    "hard": [
+      {
+        "id": "reverse_relay_proof",
+        "state_version": 1,
+        "label": { "translate": "story.fireflymc.chapter1.req.s3.reverse_relay_proof" },
+        "type": "fireflymc:custom_event",
+        "event": "fireflymc:chapter1/s3_reverse_relay_proof",
+        "count": 1
+      }
+    ]
+  },
+  "on_complete": [
+    { "type": "fireflymc:set_flag", "flag": "chapter1.false_loop_proven", "value": true, "scope": "player" },
+    { "type": "fireflymc:send_message", "text": { "translate": "story.fireflymc.chapter1.find_false_loop.done" } },
+    { "type": "fireflymc:play_sound", "sound": "minecraft:block.copper_bulb.turn_on", "volume": 0.9, "pitch": 1.1 },
+    { "type": "fireflymc:unlock_quest", "quest": "fireflymc:chapter1/restore_and_send" }
+  ]
+}

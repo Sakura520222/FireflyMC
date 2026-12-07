@@ -1,0 +1,39 @@
+{
+  "chapter": "fireflymc:chapter1",
+  "title": { "translate": "story.fireflymc.chapter1.find_station" },
+  "subtitle": { "translate": "story.fireflymc.chapter1.find_station.subtitle" },
+  "description": [
+    { "translate": "story.fireflymc.chapter1.find_station.desc" }
+  ],
+  "icon": "minecraft:compass",
+  "initial": false,
+  "requirements": [
+    {
+      "id": "reach_station",
+      "state_version": 1,
+      "label": { "translate": "story.fireflymc.chapter1.req.s1.reach_station" },
+      "type": "fireflymc:custom_event",
+      "event": "fireflymc:chapter1/s1_reach_station",
+      "count": 1
+    }
+  ],
+  "difficulty_hints": {
+    "peaceful": { "translate": "story.fireflymc.chapter1.find_station.hint.peaceful" },
+    "easy": { "translate": "story.fireflymc.chapter1.find_station.hint.easy" },
+    "normal": { "translate": "story.fireflymc.chapter1.find_station.hint.normal" },
+    "hard": { "translate": "story.fireflymc.chapter1.find_station.hint.hard" }
+  },
+  "difficulty_requirements": {
+    "peaceful": [],
+    "easy": [],
+    "normal": [],
+    "hard": []
+  },
+  "on_complete": [
+    { "type": "fireflymc:set_flag", "flag": "chapter1.station_found", "value": true, "scope": "player" },
+    { "type": "fireflymc:show_title", "title": { "translate": "story.fireflymc.chapter1.title", "color": "#8EEDE2" }, "subtitle": { "translate": "story.fireflymc.chapter1.find_station.done_subtitle" }, "fade_in": 15, "stay": 70, "fade_out": 25 },
+    { "type": "fireflymc:send_message", "text": { "translate": "story.fireflymc.chapter1.find_station.done" } },
+    { "type": "fireflymc:play_sound", "sound": "minecraft:block.amethyst_block.chime", "volume": 0.9, "pitch": 1.1 },
+    { "type": "fireflymc:unlock_quest", "quest": "fireflymc:chapter1/first_meeting" }
+  ]
+}

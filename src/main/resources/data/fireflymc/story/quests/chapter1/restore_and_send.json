@@ -1,0 +1,81 @@
+{
+  "chapter": "fireflymc:chapter1",
+  "title": { "translate": "story.fireflymc.chapter1.restore_and_send" },
+  "subtitle": { "translate": "story.fireflymc.chapter1.restore_and_send.subtitle" },
+  "description": [
+    { "translate": "story.fireflymc.chapter1.restore_and_send.desc" }
+  ],
+  "icon": "minecraft:redstone_lamp",
+  "initial": false,
+  "requirements": [
+    {
+      "id": "isolate_and_bus",
+      "state_version": 1,
+      "label": { "translate": "story.fireflymc.chapter1.req.s4.isolate_and_bus" },
+      "type": "fireflymc:custom_event",
+      "event": "fireflymc:chapter1/s4_isolate_and_bus",
+      "count": 1
+    },
+    {
+      "id": "primary_calibrate",
+      "state_version": 1,
+      "label": { "translate": "story.fireflymc.chapter1.req.s4.primary_calibrate" },
+      "type": "fireflymc:custom_event",
+      "event": "fireflymc:chapter1/s4_primary_calibrate",
+      "count": 1
+    },
+    {
+      "id": "formal_send",
+      "state_version": 1,
+      "label": { "translate": "story.fireflymc.chapter1.req.s4.formal_send" },
+      "type": "fireflymc:custom_event",
+      "event": "fireflymc:chapter1/s4_formal_send",
+      "count": 1
+    }
+  ],
+  "difficulty_hints": {
+    "peaceful": { "translate": "story.fireflymc.chapter1.restore_and_send.hint.peaceful" },
+    "easy": { "translate": "story.fireflymc.chapter1.restore_and_send.hint.easy" },
+    "normal": { "translate": "story.fireflymc.chapter1.restore_and_send.hint.normal" },
+    "hard": { "translate": "story.fireflymc.chapter1.restore_and_send.hint.hard" }
+  },
+  "difficulty_requirements": {
+    "peaceful": [],
+    "easy": [],
+    "normal": [
+      {
+        "id": "second_notch_verify",
+        "state_version": 1,
+        "label": { "translate": "story.fireflymc.chapter1.req.s4.second_notch_verify" },
+        "type": "fireflymc:custom_event",
+        "event": "fireflymc:chapter1/s4_second_notch_verify",
+        "count": 1
+      }
+    ],
+    "hard": [
+      {
+        "id": "second_notch_verify",
+        "state_version": 1,
+        "label": { "translate": "story.fireflymc.chapter1.req.s4.second_notch_verify" },
+        "type": "fireflymc:custom_event",
+        "event": "fireflymc:chapter1/s4_second_notch_verify",
+        "count": 1
+      },
+      {
+        "id": "outage_recovery_verify",
+        "state_version": 1,
+        "label": { "translate": "story.fireflymc.chapter1.req.s4.outage_recovery_verify" },
+        "type": "fireflymc:custom_event",
+        "event": "fireflymc:chapter1/s4_outage_recovery_verify",
+        "count": 1
+      }
+    ]
+  },
+  "on_complete": [
+    { "type": "fireflymc:set_flag", "flag": "chapter1.signal_sent", "value": true, "scope": "player" },
+    { "type": "fireflymc:set_flag", "flag": "chapter1.station_restored", "value": true, "scope": "world" },
+    { "type": "fireflymc:send_message", "text": { "translate": "story.fireflymc.chapter1.restore_and_send.done" } },
+    { "type": "fireflymc:play_sound", "sound": "minecraft:block.beacon.activate", "volume": 0.85, "pitch": 1.15 },
+    { "type": "fireflymc:unlock_quest", "quest": "fireflymc:chapter1/verify_receipt" }
+  ]
+}
