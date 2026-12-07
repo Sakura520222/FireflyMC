@@ -34,32 +34,58 @@ class PrologueContraptionTest {
     }
 
     @Test
-    void tieredHintsStartWithPhenomenonThenRevealCandidateTargetOnThirdFailure() {
+    void tieredHintsThrottleRapidClicksAvoidDuplicatesAndEscalateOnThirdAttempt() {
         PrologueHintTracker hints = new PrologueHintTracker();
         PrologueContraptionService service = new PrologueContraptionService(hints);
         TestPort port = new TestPort(PLAYER_A, StoryDifficultyContext.of(StoryDifficultyTier.NORMAL, true));
 
-        // 1st and 2nd premature Stage 1 entry attempts: phenomenon diagnostic only, no target hint.
+        // 1st premature Stage 1 entry attempt: one short Tier-1 hint, no Tier-2 target hint.
         assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
             service.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port));
+        assertEquals(1, port.messages.size());
         assertTrue(hasKey(port.messages, "story.fireflymc.prologue.site.hint_phenomenon"));
         assertFalse(hasKey(port.messages, "story.fireflymc.prologue.site.hint_target"));
 
+        // Rapid hold-click within ATTEMPT_DEBOUNCE_TICKS: completely silent, does not jump tiers.
         port.messages.clear();
+        port.tick += 4L;
         assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
             service.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port));
-        assertTrue(hasKey(port.messages, "story.fireflymc.prologue.site.hint_phenomenon"));
-        assertFalse(hasKey(port.messages, "story.fireflymc.prologue.site.hint_target"));
+        assertTrue(port.messages.isEmpty(), "Rapid click within debounce window must not spam");
+        assertEquals(1, hints.failureCount(PLAYER_A, "s1_entry"));
 
-        // 3rd premature attempt: reveals candidate target hint.
-        port.messages.clear();
+        // 2nd distinct attempt with unchanged state: increments count without repeating Tier-1 line.
+        port.tick += PrologueHintTracker.ATTEMPT_DEBOUNCE_TICKS;
         assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
             service.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port));
+        assertTrue(port.messages.isEmpty(), "Unchanged state must not repeat Tier-1 hint");
+        assertEquals(2, hints.failureCount(PLAYER_A, "s1_entry"));
+
+        // 3rd distinct attempt: escalates cleanly to difficulty-specific Tier-2 target hint only.
+        port.tick += PrologueHintTracker.ATTEMPT_DEBOUNCE_TICKS;
+        assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
+            service.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port));
+        assertEquals(1, port.messages.size(), "Escalation should emit Tier-2 only, not stack Tier-1+Tier-2");
         assertTrue(hasKey(port.messages, "story.fireflymc.prologue.site.hint_target"));
+        assertTrue(hasKey(port.messages, "story.fireflymc.prologue.s1.target_missing.normal"));
         assertEquals(3, hints.failureCount(PLAYER_A, "s1_entry"));
 
-        // Gather Normal evidence (map, inverted sign, pier, slope) -> entry succeeds & resets counter.
+        // 4th attempt with unchanged state: silent (no repeated Tier-2 spam!).
+        port.messages.clear();
+        port.tick += PrologueHintTracker.HINT_COOLDOWN_TICKS + 10L;
+        assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
+            service.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port));
+        assertTrue(port.messages.isEmpty(), "Tier-2 hint must not repeat while state is unchanged");
+
+        // Gather one clue (state changes!) + wait cooldown -> fresh Tier-2 hint allowed once.
         service.interact(PrologueFixtureRole.S1_CAMP_BOARD, port);
+        port.messages.clear();
+        port.tick += PrologueHintTracker.HINT_COOLDOWN_TICKS + 10L;
+        assertEquals(PrologueContraptionService.InteractionOutcome.HANDLED_FAILED_TRY,
+            service.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port));
+        assertEquals(1, port.messages.size(), "Fresh Tier-2 hint allowed once after state changes");
+
+        // Gather remaining Normal evidence -> entry succeeds & resets counter.
         service.interact(PrologueFixtureRole.S1_INVERTED_SIGN, port);
         service.interact(PrologueFixtureRole.S1_PIER_LANDMARK, port);
         service.interact(PrologueFixtureRole.S1_SLOPE_LANDMARK, port);
@@ -67,6 +93,39 @@ class PrologueContraptionTest {
             service.interact(PrologueFixtureRole.S1_SHAFT_ENTRY, port));
         assertEquals(0, hints.failureCount(PLAYER_A, "s1_entry"));
         assertTrue(port.events.contains(PrologueIds.EVT_S1_CONFIRM_ENTRY));
+    }
+
+    @Test
+    void stallHintFiresOncePerUnchangedStateAndDistinguishesStage4CombatVsSluice() {
+        PrologueHintTracker hints = new PrologueHintTracker();
+        long t = 100L;
+        assertFalse(hints.shouldSendStallHint(PLAYER_A, "s1:NORMAL:00000", t));
+        t += PrologueHintTracker.STALL_TICKS_BEFORE_HINT;
+        assertTrue(hints.shouldSendStallHint(PLAYER_A, "s1:NORMAL:00000", t),
+            "First stall past threshold emits one nudge");
+        t += PrologueHintTracker.STALL_TICKS_BEFORE_HINT * 3L;
+        assertFalse(hints.shouldSendStallHint(PLAYER_A, "s1:NORMAL:00000", t),
+            "Stall hint must never loop repeatedly while stage state is unchanged");
+
+        // State changes -> eligible for one stall hint again after recording progress & waiting.
+        hints.recordSuccess(PLAYER_A, "s1_map", t);
+        assertFalse(hints.shouldSendStallHint(PLAYER_A, "s1:NORMAL:10000", t + 100L));
+        assertTrue(hints.shouldSendStallHint(
+            PLAYER_A, "s1:NORMAL:10000", t + PrologueHintTracker.STALL_TICKS_BEFORE_HINT));
+
+        // Verify Stage 4 stall hint key picks combat vs sluice properly.
+        StoryProgress s4 = new StoryProgress();
+        s4.activate(PrologueIds.QUEST_RECOVER_CORE);
+        assertEquals(
+            "story.fireflymc.prologue.s4.combat_target",
+            PrologueRuntime.activeStageTargetHintKey(
+                s4, StoryDifficultyContext.of(StoryDifficultyTier.NORMAL, true))
+        );
+        assertEquals(
+            "story.fireflymc.prologue.s4.sluice_target",
+            PrologueRuntime.activeStageTargetHintKey(
+                s4, StoryDifficultyContext.of(StoryDifficultyTier.PEACEFUL, false))
+        );
     }
 
     @Test
@@ -242,6 +301,7 @@ class PrologueContraptionTest {
         private final UUID id;
         final StoryProgress progress = new StoryProgress();
         final StoryDifficultyContext difficulty;
+        long tick = 100L;
         boolean woolSealed;
         int dispensedShards;
         final List<Integer> safeLedgeMoves = new ArrayList<>();
@@ -256,7 +316,7 @@ class PrologueContraptionTest {
         @Override public UUID playerId() { return id; }
         @Override public StoryProgress progress() { return progress; }
         @Override public StoryDifficultyContext difficulty() { return difficulty; }
-        @Override public long currentTick() { return 100L; }
+        @Override public long currentTick() { return tick; }
         @Override public boolean isWoolGapSealed() { return woolSealed; }
         @Override public void emitStoryEvent(ResourceLocation eventId) { events.add(eventId); }
         @Override public void sendMessage(Component message) { messages.add(message); }

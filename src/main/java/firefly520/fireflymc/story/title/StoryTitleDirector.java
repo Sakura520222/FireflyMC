@@ -112,7 +112,7 @@ public final class StoryTitleDirector {
         return INSTANCE;
     }
 
-    StoryTitleDirector() {}
+    public StoryTitleDirector() {}
 
     /** Returns true if {@code beatId} has already been shown at {@value #CURRENT_BEAT_VERSION}. */
     public static boolean hasShownBeat(StoryProgress progress, String beatId) {
