@@ -25,6 +25,7 @@ import firefly520.fireflymc.story.progress.StoryAttachments;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import firefly520.fireflymc.story.progress.WorldStoryState;
 import firefly520.fireflymc.story.prologue.PrologueMigration;
+import firefly520.fireflymc.story.prologue.PrologueRuntime;
 import firefly520.fireflymc.story.sync.StorySyncService;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -148,6 +149,7 @@ public final class StoryEngine {
         // preserving engine-before-sync ordering.
         instance().setSyncSink(StorySyncService.instance());
         StorySyncService.attachSnapshotSource(instance()::snapshot);
+        PrologueRuntime.register();
     }
 
     public static void onConfigReload(boolean enabled) {
