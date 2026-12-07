@@ -5,12 +5,14 @@ import firefly520.fireflymc.story.condition.ConditionTypes;
 import firefly520.fireflymc.story.condition.StoryCondition;
 import firefly520.fireflymc.story.definition.QuestDefinition;
 import firefly520.fireflymc.story.definition.RequirementDefinition;
+import firefly520.fireflymc.story.definition.StoryDifficultyContext;
 import firefly520.fireflymc.story.progress.QuestState;
 import firefly520.fireflymc.story.progress.RequirementProgressKey;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import firefly520.fireflymc.story.progress.WorldStoryState;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -123,25 +125,54 @@ public final class QuestEvaluator {
         StoryEvent event,
         CurrentState currentState
     ) {
+        return onEvent(
+            playerProgress,
+            worldState,
+            snapshot,
+            event,
+            currentState,
+            StoryDifficultyContext.DEFAULT
+        );
+    }
+
+    public Set<ResourceLocation> onEvent(
+        StoryProgress playerProgress,
+        WorldStoryState worldState,
+        StoryRuntimeSnapshot snapshot,
+        StoryEvent event,
+        CurrentState currentState,
+        StoryDifficultyContext difficulty
+    ) {
         Objects.requireNonNull(playerProgress, "playerProgress");
         Objects.requireNonNull(worldState, "worldState");
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(event, "event");
         Objects.requireNonNull(currentState, "currentState");
+        Objects.requireNonNull(difficulty, "difficulty");
 
         Set<ResourceLocation> result = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
+        Set<InterestIndex.DeclarationMatch> matches = matchedDeclarations(snapshot, event);
         for (ResourceLocation questId : candidates(snapshot, event)) {
             QuestDefinition quest = snapshot.quests().get(questId);
             if (quest == null || playerProgress.getQuestState(questId) != QuestState.ACTIVE) {
                 continue;
             }
+            Set<String> matchedFields = matchedFieldsForQuest(matches, questId);
+            List<QuestDefinition.EffectiveRequirement> activeEntries =
+                quest.effectiveRequirementEntries(difficulty);
+            boolean anyActiveMatched = activeEntries.stream()
+                .anyMatch(entry -> matchedFields.contains(entry.fieldPath()));
+            if (!anyActiveMatched) {
+                continue;
+            }
             result.add(questId);
             applyRequirements(
                 quest,
+                activeEntries,
                 playerProgress,
                 event,
                 currentState,
-                matchedFields(snapshot, event, questId));
+                matchedFields);
         }
         return Set.copyOf(result);
     }
@@ -157,13 +188,25 @@ public final class QuestEvaluator {
         WorldStoryState world,
         CurrentState currentState
     ) {
+        return evaluate(
+            quest, progress, world, currentState, StoryDifficultyContext.DEFAULT);
+    }
+
+    public boolean evaluate(
+        QuestDefinition quest,
+        StoryProgress progress,
+        WorldStoryState world,
+        CurrentState currentState,
+        StoryDifficultyContext difficulty
+    ) {
         Objects.requireNonNull(quest, "quest");
         Objects.requireNonNull(progress, "progress");
         Objects.requireNonNull(world, "world");
         Objects.requireNonNull(currentState, "currentState");
+        Objects.requireNonNull(difficulty, "difficulty");
 
         boolean allSatisfied = true;
-        for (RequirementDefinition requirement : quest.requirements()) {
+        for (RequirementDefinition requirement : quest.effectiveRequirements(difficulty)) {
             RequirementProgressKey key = new RequirementProgressKey(
                 quest.id(), requirement.id(), requirement.stateVersion());
             StoryCondition condition = requirement.condition();
@@ -187,17 +230,17 @@ public final class QuestEvaluator {
 
     private static void applyRequirements(
         QuestDefinition quest,
+        List<QuestDefinition.EffectiveRequirement> activeEntries,
         StoryProgress progress,
         StoryEvent event,
         CurrentState currentState,
         Set<String> matchedFields
     ) {
-        for (int index = 0; index < quest.requirements().size(); index++) {
-            String field = "requirements[" + index + "]";
-            if (!matchedFields.contains(field)) {
+        for (QuestDefinition.EffectiveRequirement entry : activeEntries) {
+            if (!matchedFields.contains(entry.fieldPath())) {
                 continue;
             }
-            RequirementDefinition requirement = quest.requirements().get(index);
+            RequirementDefinition requirement = entry.requirement();
             StoryCondition condition = requirement.condition();
             RequirementProgressKey key = new RequirementProgressKey(
                 quest.id(), requirement.id(), requirement.stateVersion());
@@ -212,13 +255,12 @@ public final class QuestEvaluator {
         }
     }
 
-    private static Set<String> matchedFields(
-        StoryRuntimeSnapshot snapshot,
-        StoryEvent event,
+    private static Set<String> matchedFieldsForQuest(
+        Set<InterestIndex.DeclarationMatch> matches,
         ResourceLocation questId
     ) {
         Set<String> result = new LinkedHashSet<>();
-        matchedDeclarations(snapshot, event).stream()
+        matches.stream()
             .filter(match -> match.owner().equals(questId))
             .map(InterestIndex.DeclarationMatch::field)
             .forEach(result::add);

@@ -39,11 +39,14 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
     private final Map<String, Integer> vars = new LinkedHashMap<>();
     private final Map<RequirementProgressKey, Integer> counters = new LinkedHashMap<>();
     private final Set<RequirementProgressKey> satisfied = new LinkedHashSet<>();
+    private final Map<String, StoryEncounterCheckpoint> encounters = new LinkedHashMap<>();
     private final Set<ResourceLocation> warnedDeletedQuests = new LinkedHashSet<>();
     private final Thread owner;
     private final Consumer<ResourceLocation> deletedQuestWarningSink;
     @Nullable
     private ResourceLocation trackedQuest;
+    @Nullable
+    private String lastDifficultyKey;
 
     public StoryProgress() {
         this(questId -> LOGGER.warn(
@@ -247,6 +250,45 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
         return immutableSatisfied();
     }
 
+    public Optional<String> lastDifficultyKey() {
+        requireOwnerThread();
+        return Optional.ofNullable(lastDifficultyKey);
+    }
+
+    public boolean setLastDifficultyKey(@Nullable String difficultyKey) {
+        requireOwnerThread();
+        if (Objects.equals(lastDifficultyKey, difficultyKey)) {
+            return false;
+        }
+        lastDifficultyKey = difficultyKey;
+        return true;
+    }
+
+    public Optional<StoryEncounterCheckpoint> encounter(String encounterId) {
+        requireOwnerThread();
+        requireStateName(encounterId);
+        return Optional.ofNullable(encounters.get(encounterId));
+    }
+
+    public void putEncounter(String encounterId, StoryEncounterCheckpoint checkpoint) {
+        requireOwnerThread();
+        requireStateName(encounterId);
+        Objects.requireNonNull(checkpoint, "checkpoint");
+        encounters.put(encounterId, checkpoint);
+    }
+
+    public boolean removeEncounter(String encounterId) {
+        requireOwnerThread();
+        requireStateName(encounterId);
+        return encounters.remove(encounterId) != null;
+    }
+
+    public Map<String, StoryEncounterCheckpoint> encounters() {
+        requireOwnerThread();
+        Map<String, StoryEncounterCheckpoint> result = new TreeMap<>(encounters);
+        return Collections.unmodifiableMap(result);
+    }
+
     public void reconcile(StoryRuntimeSnapshot snapshot) {
         requireOwnerThread();
         Objects.requireNonNull(snapshot, "snapshot");
@@ -297,7 +339,9 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
         vars.clear();
         counters.clear();
         satisfied.clear();
+        encounters.clear();
         trackedQuest = null;
+        lastDifficultyKey = null;
         reconcile(snapshot);
         snapshot.graph().initialQuests().forEach(initial -> {
             if (snapshot.quests().containsKey(initial)
@@ -367,6 +411,16 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
             });
         byQuest.forEach(requirementsTag::put);
         root.put("requirements", requirementsTag);
+
+        if (lastDifficultyKey != null) {
+            root.putString("last_difficulty", lastDifficultyKey);
+        }
+        if (!encounters.isEmpty()) {
+            CompoundTag encountersTag = new CompoundTag();
+            new TreeMap<>(encounters).forEach((name, checkpoint) ->
+                encountersTag.put(name, checkpoint.toNbt()));
+            root.put("encounters", encountersTag);
+        }
 
         return root;
     }
@@ -456,6 +510,27 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
             }
         }
 
+        @Nullable
+        String parsedLastDifficulty = null;
+        if (tag.contains("last_difficulty")) {
+            if (tag.getTagType("last_difficulty") != Tag.TAG_STRING) {
+                throw invalidType("last_difficulty", "a string");
+            }
+            parsedLastDifficulty = tag.getString("last_difficulty");
+        }
+
+        Map<String, StoryEncounterCheckpoint> parsedEncounters = new LinkedHashMap<>();
+        CompoundTag encountersTag = optionalCompound(tag, "encounters", "encounters");
+        for (String name : sortedNames(encountersTag)) {
+            requireStateName(name);
+            CompoundTag checkpointTag = optionalCompound(
+                encountersTag, name, "encounters." + name);
+            parsedEncounters.put(
+                name,
+                StoryEncounterCheckpoint.fromNbt(checkpointTag, "encounters." + name)
+            );
+        }
+
         completedQuests.clear();
         completedQuests.addAll(parsedCompleted);
         activeQuests.clear();
@@ -469,6 +544,9 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
         counters.putAll(parsedCounters);
         satisfied.clear();
         satisfied.addAll(parsedSatisfied);
+        encounters.clear();
+        encounters.putAll(parsedEncounters);
+        lastDifficultyKey = parsedLastDifficulty;
         warnedDeletedQuests.clear();
     }
 
@@ -509,10 +587,7 @@ public final class StoryProgress implements INBTSerializable<CompoundTag> {
         if (quest == null) {
             return null;
         }
-        return quest.requirements().stream()
-            .filter(candidate -> candidate.id().equals(requirementId))
-            .findFirst()
-            .orElse(null);
+        return quest.findRequirement(requirementId).orElse(null);
     }
 
     private static int clamp(long value, int min, int max) {

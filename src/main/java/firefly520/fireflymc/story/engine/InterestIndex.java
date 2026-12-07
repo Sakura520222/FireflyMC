@@ -186,7 +186,8 @@ public final class InterestIndex {
     }
 
     private static Optional<StoryEventType> eventType(PreparedStoryData.IndexDeclaration declaration) {
-        boolean requirement = declaration.field().startsWith("requirements[");
+        boolean requirement = declaration.field().startsWith("requirements[")
+            || declaration.field().startsWith("difficulty_requirements.");
         boolean action = declaration.field().startsWith("on_complete[");
         if (!requirement && !action) {
             return Optional.empty();

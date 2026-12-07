@@ -2,6 +2,7 @@ package firefly520.fireflymc.story.engine;
 
 import firefly520.fireflymc.story.condition.ConditionTypes;
 import firefly520.fireflymc.story.definition.QuestDefinition;
+import firefly520.fireflymc.story.definition.StoryDifficultyContext;
 import firefly520.fireflymc.story.progress.QuestState;
 import firefly520.fireflymc.story.progress.StoryProgress;
 import java.util.Arrays;
@@ -35,16 +36,27 @@ public final class ContinuousWatchSet {
         StoryRuntimeSnapshot snapshot,
         StoryProgress progress
     ) {
+        activate(playerId, questId, snapshot, progress, StoryDifficultyContext.DEFAULT);
+    }
+
+    public void activate(
+        UUID playerId,
+        ResourceLocation questId,
+        StoryRuntimeSnapshot snapshot,
+        StoryProgress progress,
+        StoryDifficultyContext difficulty
+    ) {
         Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(questId, "questId");
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(progress, "progress");
+        Objects.requireNonNull(difficulty, "difficulty");
         QuestDefinition quest = snapshot.quests().get(questId);
         if (quest == null || progress.getQuestState(questId) != QuestState.ACTIVE) {
             throw new IllegalArgumentException(
                 "watch activation requires an active quest: " + questId);
         }
-        if (!isContinuous(quest)) {
+        if (!isContinuous(quest, difficulty)) {
             return;
         }
         phases.putIfAbsent(playerId, phaseOf(playerId));
@@ -71,13 +83,24 @@ public final class ContinuousWatchSet {
         StoryRuntimeSnapshot snapshot,
         StoryProgress progress
     ) {
+        rebuild(playerId, snapshot, progress, StoryDifficultyContext.DEFAULT);
+    }
+
+    public void rebuild(
+        UUID playerId,
+        StoryRuntimeSnapshot snapshot,
+        StoryProgress progress,
+        StoryDifficultyContext difficulty
+    ) {
         Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(progress, "progress");
+        Objects.requireNonNull(difficulty, "difficulty");
         phases.putIfAbsent(playerId, phaseOf(playerId));
         Set<ResourceLocation> rebuilt = new LinkedHashSet<>();
         snapshot.quests().forEach((questId, quest) -> {
-            if (isContinuous(quest) && progress.getQuestState(questId) == QuestState.ACTIVE) {
+            if (isContinuous(quest, difficulty)
+                && progress.getQuestState(questId) == QuestState.ACTIVE) {
                 rebuilt.add(questId);
             }
         });
@@ -125,8 +148,11 @@ public final class ContinuousWatchSet {
         }
     }
 
-    private static boolean isContinuous(QuestDefinition quest) {
-        return quest.requirements().stream().anyMatch(requirement -> {
+    private static boolean isContinuous(
+        QuestDefinition quest,
+        StoryDifficultyContext difficulty
+    ) {
+        return quest.effectiveRequirements(difficulty).stream().anyMatch(requirement -> {
             var condition = requirement.condition();
             return condition instanceof ConditionTypes.InventoryCondition
                 || condition instanceof ConditionTypes.EnterBiomeCondition
