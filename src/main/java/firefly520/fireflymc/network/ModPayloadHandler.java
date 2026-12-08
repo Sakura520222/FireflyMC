@@ -4,6 +4,7 @@ import firefly520.fireflymc.FireflyMCMod;
 import firefly520.fireflymc.ModEventHandler;
 import firefly520.fireflymc.ServerConfig;
 import firefly520.fireflymc.auth.PlayerPasswordManager;
+import firefly520.fireflymc.auth.ServerAuthGate;
 import firefly520.fireflymc.kit.StarterKitManager;
 import firefly520.fireflymc.story.adapter.StoryGameEvents;
 import net.minecraft.network.chat.Component;
@@ -102,6 +103,7 @@ public class ModPayloadHandler {
                 if (done && !pwdMgr.isPendingVerification(playerUuid)) {
                     // 密码验证通过
                     PASSWORD_VERIFIED_PLAYERS.put(playerUuid, true);
+                    ServerAuthGate.verified(serverPlayer);
                     // 密码验证通过后发送公告弹窗（避免与密码弹窗冲突）
                     PacketDistributor.sendToPlayer(serverPlayer, new ShowRulesPayload(true));
                     tryCompleteJoin(serverPlayer);

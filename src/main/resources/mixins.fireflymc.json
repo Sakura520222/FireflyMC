@@ -3,6 +3,8 @@
   "package": "firefly520.fireflymc.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "ServerAuthenticationPacketMixin",
+    "ServerAuthenticationPlayerMixin",
     "PlayerMixin",
     "AiConstructionMutationMixin",
     "AiEntitySaveMixin",

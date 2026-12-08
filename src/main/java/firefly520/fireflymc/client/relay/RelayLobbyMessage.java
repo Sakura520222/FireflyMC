@@ -64,6 +64,9 @@ public final class RelayLobbyMessage {
     @SerializedName("p2pToken")
     private final String p2pToken;
 
+    /** Private per-guest data key, sent only over the authenticated WebSocket signal path. */
+    private String p2pPeerKey;
+
     /** P2P candidate（IPv6 直连自报用），仅 p2p_candidate 消息非空。 */
     @SerializedName("candidate")
     private final Candidate candidate;
@@ -187,8 +190,11 @@ public final class RelayLobbyMessage {
                 null, null, null, streamId, reason);
     }
 
-    public static RelayLobbyMessage p2pOffer(String roomId, String guestSessionId, String p2pSessionId, String p2pToken) {
-        return new RelayLobbyMessage("p2p_offer", roomId, guestSessionId, p2pSessionId, p2pToken, null, null);
+    public static RelayLobbyMessage p2pOffer(String roomId, String guestSessionId, String p2pSessionId, String p2pToken,
+                                            String peerKey) {
+        RelayLobbyMessage message = new RelayLobbyMessage("p2p_offer", roomId, guestSessionId, p2pSessionId, p2pToken, null, null);
+        message.p2pPeerKey = peerKey;
+        return message;
     }
 
     public static RelayLobbyMessage p2pReady(String roomId, String guestSessionId, String p2pSessionId, String p2pToken) {
@@ -219,6 +225,7 @@ public final class RelayLobbyMessage {
 
     public String toJson() {
         JsonObject json = new JsonObject();
+        if (p2pPeerKey != null) json.addProperty("p2pPeerKey", p2pPeerKey);
         json.addProperty("type", type);
         if (roomId != null) {
             json.addProperty("roomId", roomId);

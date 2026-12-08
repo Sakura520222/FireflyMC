@@ -43,6 +43,8 @@ public class RelayControlMessage {
     @SerializedName("p2pToken")
     private String p2pToken;
 
+    private String p2pPeerKey;
+
     @SerializedName("p2pUdpHost")
     private String p2pUdpHost;
 
@@ -127,6 +129,10 @@ public class RelayControlMessage {
 
     public String p2pToken() {
         return p2pToken;
+    }
+
+    public String p2pPeerKey() {
+        return p2pPeerKey;
     }
 
     public String p2pUdpHost() {

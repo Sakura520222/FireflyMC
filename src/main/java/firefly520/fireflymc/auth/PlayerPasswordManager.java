@@ -167,7 +167,7 @@ public class PlayerPasswordManager {
         int maxAttempts = ServerConfig.SERVER.playerAuthMaxAttempts.get();
         String message = isFirstTime ? "请设置你的服务器密码（至少6位纯数字）" : "请输入你的服务器密码";
 
-        AuthSession session = new AuthSession(isFirstTime, maxAttempts);
+        AuthSession session = new AuthSession(player.connection, isFirstTime, maxAttempts);
         pendingSessions.put(uuid, session);
 
         // 发送密码弹窗
@@ -179,7 +179,7 @@ public class PlayerPasswordManager {
         int timeout = ServerConfig.SERVER.playerAuthTimeoutSeconds.get();
         ScheduledFuture<?> timeoutTask = timeoutExecutor.schedule(() -> {
             player.server.execute(() -> {
-                if (pendingSessions.containsKey(uuid)) {
+                if (pendingSessions.get(uuid) == session) {
                     String kickMsg = ServerConfig.SERVER.playerAuthKickMessageTimeout.get();
                     player.connection.disconnect(Component.literal(kickMsg));
                     pendingSessions.remove(uuid);
@@ -191,14 +191,14 @@ public class PlayerPasswordManager {
 
     /**
      * 处理密码提交
-     * @return true 表示验证流程已结束（成功或踢出），false 表示需要继续尝试
+     * @return true 仅表示密码已验证成功；踢出、过期或无会话绝不授予认证。
      */
     public boolean handlePasswordSubmit(ServerPlayer player, String rawPassword) {
         UUID uuid = player.getUUID();
         AuthSession session = pendingSessions.get(uuid);
-        if (session == null) {
+        if (session == null || session.connection != player.connection) {
             // 无待验证会话，忽略
-            return true;
+            return false;
         }
 
         // 客户端已做过格式校验，这里再做一次防御性检查
@@ -233,7 +233,7 @@ public class PlayerPasswordManager {
                     String kickMsg = ServerConfig.SERVER.playerAuthKickMessageFailed.get();
                     player.connection.disconnect(Component.literal(kickMsg));
                     pendingSessions.remove(uuid);
-                    return true;
+                    return false;
                 } else {
                     sendRetryPrompt(player, session, "密码错误，请重新输入");
                     return false;
@@ -309,11 +309,13 @@ public class PlayerPasswordManager {
     }
 
     private static class AuthSession {
+        final net.minecraft.server.network.ServerGamePacketListenerImpl connection;
         final boolean firstTime;
         int remainingAttempts;
         ScheduledFuture<?> timeoutFuture;
 
-        AuthSession(boolean firstTime, int remainingAttempts) {
+        AuthSession(net.minecraft.server.network.ServerGamePacketListenerImpl connection, boolean firstTime, int remainingAttempts) {
+            this.connection = connection;
             this.firstTime = firstTime;
             this.remainingAttempts = remainingAttempts;
         }

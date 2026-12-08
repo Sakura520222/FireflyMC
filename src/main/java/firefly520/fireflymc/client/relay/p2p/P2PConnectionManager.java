@@ -27,6 +27,8 @@ public final class P2PConnectionManager {
     private volatile String hostRoomId;
     private volatile String hostSessionId;
     private volatile String hostToken;
+    private volatile String hostPeerToken;
+    private volatile String hostP2PSessionId;
     private volatile String hostUdpHost;
     private volatile int hostUdpPort = -1;
 
@@ -50,14 +52,17 @@ public final class P2PConnectionManager {
             channels.put(info.guestSessionId(), channel);
             joinInfos.put(info.guestSessionId(), info);
             channel.setOnClose(() -> onChannelClosed(info.guestSessionId()));
+            byte[] secret = new byte[32];
+            new java.security.SecureRandom().nextBytes(secret);
+            String peerKey = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
                 LOGGER.info("[FireflyMC] P2P Guest 开始连接: room={}, session={}, udpPort={}",
                     info.roomId(), info.guestSessionId(), info.udpPort());
             RelayLobbyWebSocketClient.getInstance().sendControl(
-                    RelayLobbyMessage.p2pOffer(info.roomId(), info.guestSessionId(), info.p2pSessionId(), info.p2pToken())
+                    RelayLobbyMessage.p2pOffer(info.roomId(), info.guestSessionId(), info.p2pSessionId(), info.p2pToken(), peerKey)
             );
             sendLocalIpv6Candidates(info.roomId(), info.guestSessionId(), info.p2pSessionId(), info.p2pToken(), channel.localPort());
             List<P2PCandidate> candidateList = candidates.getOrDefault(info.guestSessionId(), List.of());
-            channel.probeAndPunch(info, candidateList, "guest").whenComplete((success, error) -> {
+            channel.probeAndPunch(info, candidateList, "guest", peerKey).whenComplete((success, error) -> {
                 if (error != null || !Boolean.TRUE.equals(success)) {
                     RelayLobbyWebSocketClient.getInstance().sendControl(
                             RelayLobbyMessage.relayFallback(info.roomId(), info.guestSessionId(), info.p2pSessionId(), info.p2pToken(), "p2p_timeout")
@@ -100,8 +105,19 @@ public final class P2PConnectionManager {
                 return;
             }
             hostSessionId = message.guestSessionId();
+            hostPeerToken = null;
             hostRoomId = message.roomId();
+            hostP2PSessionId = message.p2pSessionId();
             hostToken = message.p2pToken();
+            startHostProbeIfReady();
+        } else if ("p2p_offer".equals(message.type()) && "guest".equals(message.senderRole())
+                && java.util.Objects.equals(hostRoomId, message.roomId())
+                && hostSessionId != null && hostSessionId.equals(message.guestSessionId())
+                && java.util.Objects.equals(hostP2PSessionId, message.p2pSessionId())
+                && message.p2pPeerKey() != null && message.p2pPeerKey().matches("[A-Za-z0-9_-]{43}")) {
+            // The relay validates the guest's WebSocket ownership and token before forwarding.
+            // Do not reuse the room-wide host credential as a cross-guest data key.
+            hostPeerToken = message.p2pPeerKey();
             startHostProbeIfReady();
         } else if ("host_open_ack".equals(message.type()) && message.p2pSupported()) {
             hostRoomId = message.roomId();
@@ -131,12 +147,15 @@ public final class P2PConnectionManager {
         hostRoomId = null;
         hostSessionId = null;
         hostToken = null;
+        hostPeerToken = null;
+        hostP2PSessionId = null;
         hostUdpHost = null;
         hostUdpPort = -1;
     }
 
     private void startHostProbeIfReady() {
-        if (hostRoomId == null || hostSessionId == null || hostToken == null || hostLanPort <= 0
+        if (hostRoomId == null || hostSessionId == null || hostToken == null || hostPeerToken == null
+                || hostP2PSessionId == null || hostLanPort <= 0
                 || hostUdpHost == null || hostUdpHost.isBlank() || hostUdpPort <= 0) {
             return;
         }
@@ -147,13 +166,13 @@ public final class P2PConnectionManager {
             }
             ReliableUdpChannel channel = new ReliableUdpChannel();
             channels.put(hostSessionId, channel);
-            P2PJoinInfo info = new P2PJoinInfo(hostRoomId, hostSessionId, hostRoomId, hostToken, hostUdpHost, hostUdpPort, 10);
+            P2PJoinInfo info = new P2PJoinInfo(hostRoomId, hostSessionId, hostP2PSessionId, hostToken, hostUdpHost, hostUdpPort, 10);
             joinInfos.put(hostSessionId, info);
             channel.setOnClose(() -> onChannelClosed(info.guestSessionId()));
                 LOGGER.info("[FireflyMC] P2P Host 开始探测: room={}, session={}, udpPort={}",
                     hostRoomId, hostSessionId, hostUdpPort);
-            sendLocalIpv6Candidates(hostRoomId, hostSessionId, hostRoomId, hostToken, channel.localPort());
-            channel.probeAndPunch(info, candidates.getOrDefault(hostSessionId, List.of()), "host").whenComplete((success, error) -> {
+            sendLocalIpv6Candidates(hostRoomId, hostSessionId, hostP2PSessionId, hostToken, channel.localPort());
+            channel.probeAndPunch(info, candidates.getOrDefault(hostSessionId, List.of()), "host", hostPeerToken).whenComplete((success, error) -> {
                 if (error != null || !Boolean.TRUE.equals(success)) {
                     LOGGER.warn("[FireflyMC] P2P Host 探测失败，清理 session={}", info.guestSessionId());
                     stop(info.guestSessionId());
@@ -200,6 +219,7 @@ public final class P2PConnectionManager {
         }
         if (guestSessionId != null && guestSessionId.equals(hostSessionId)) {
             hostSessionId = null;
+            hostPeerToken = null;
         }
     }
 

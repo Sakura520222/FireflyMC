@@ -27,6 +27,7 @@ public final class RelayLobbyWebSocketClient {
     private static final RelayLobbyWebSocketClient INSTANCE = new RelayLobbyWebSocketClient();
     private static final Pattern P2P_UDP_HOST_PATTERN = Pattern.compile("(\\\"p2pUdpHost\\\"\\s*:\\s*\\\")([^\\\"]*)(\\\")");
     private static final Pattern P2P_CANDIDATE_ADDRESS_PATTERN = Pattern.compile("(\\\"address\\\"\\s*:\\s*\\\")([^\\\"]*)(\\\")");
+    private static final Pattern P2P_SECRET_PATTERN = Pattern.compile("(\\\"(?:p2pToken|p2pPeerKey)\\\"\\s*:\\s*\\\")([^\\\"]*)(\\\")");
 
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "FireflyMC-Relay-Lobby");
@@ -365,6 +366,7 @@ public final class RelayLobbyWebSocketClient {
             return null;
         }
         String sanitized = P2P_UDP_HOST_PATTERN.matcher(json).replaceAll("$1<hidden>$3");
+        sanitized = P2P_SECRET_PATTERN.matcher(sanitized).replaceAll("$1<hidden>$3");
         return P2P_CANDIDATE_ADDRESS_PATTERN.matcher(sanitized).replaceAll("$1<hidden>$3");
     }
 

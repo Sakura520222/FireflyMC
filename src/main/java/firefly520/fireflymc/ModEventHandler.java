@@ -1,6 +1,7 @@
 package firefly520.fireflymc;
 
 import firefly520.fireflymc.auth.PlayerPasswordManager;
+import firefly520.fireflymc.auth.ServerAuthGate;
 import firefly520.fireflymc.playtime.PlaytimeManager;
 import firefly520.fireflymc.network.ModHandshakePayload;
 import firefly520.fireflymc.network.ModPayloadHandler;
@@ -44,6 +45,7 @@ public class ModEventHandler {
             ModPayloadHandler.VERIFIED_PLAYERS.remove(playerUuid);
             ModPayloadHandler.CONFIRMED_PLAYERS.remove(playerUuid);
             ModPayloadHandler.PASSWORD_VERIFIED_PLAYERS.remove(playerUuid);
+            ServerAuthGate.clear(serverPlayer);
 
             // 发送握手检测包
             PacketDistributor.sendToPlayer(serverPlayer, new ModHandshakePayload());
@@ -60,12 +62,17 @@ public class ModEventHandler {
                 PacketDistributor.sendToPlayer(serverPlayer, new ShowRulesPayload(true));
             }
 
-            // 超时保护：60秒后强制取消无敌状态
+            // 未认证时始终 fail closed；规则弹窗的保护超时不能解除认证隔离。
             ScheduledFuture<?> timeoutTask = TIMEOUT_EXECUTOR.schedule(() -> {
                 server.execute(() -> {
                     ServerPlayer player = server.getPlayerList().getPlayer(playerUuid);
+                    if (player != serverPlayer) return;
                     if (player != null && !ModPayloadHandler.CONFIRMED_PLAYERS.getOrDefault(playerUuid, false)) {
-                        player.setInvulnerable(false);
+                        if (ServerAuthGate.isBlocked(player)) {
+                            player.connection.disconnect(Component.literal(ServerConfig.SERVER.playerAuthKickMessageTimeout.get()));
+                        } else {
+                            player.setInvulnerable(false);
+                        }
                     }
                     TIMEOUT_TASKS.remove(playerUuid);
                 });
@@ -115,6 +122,7 @@ public class ModEventHandler {
             ModPayloadHandler.VERIFIED_PLAYERS.remove(playerUuid);
             ModPayloadHandler.CONFIRMED_PLAYERS.remove(playerUuid);
             ModPayloadHandler.PASSWORD_VERIFIED_PLAYERS.remove(playerUuid);
+            ServerAuthGate.clear(serverPlayer);
             // 清理超时任务
             cancelInvulnerabilityTimeout(playerUuid);
             cancelVerifyTimeout(playerUuid);

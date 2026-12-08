@@ -44,11 +44,12 @@ public class ReliableUdpChannel {
     private final Thread receiverThread;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile InetSocketAddress peerAddress;
+    private volatile AuthenticatedP2PSession authenticatedSession;
+    private volatile InetSocketAddress probeServerAddress;
     /** 主动打洞/直连的候选地址列表（IPv6 优先），运行期可通过 addCandidate 追加。 */
     private final List<InetSocketAddress> peerCandidatesAddresses = new java.util.concurrent.CopyOnWriteArrayList<>();
     private volatile boolean observedByServer;
     private volatile boolean punchedPeer;
-    private volatile boolean loggedObserved;
     private volatile boolean loggedPunch;
     private final Map<Integer, OutputStream> outputs = new ConcurrentHashMap<>();
     private final Map<Integer, ReorderBuffer> reorderBuffers = new ConcurrentHashMap<>();
@@ -70,17 +71,11 @@ public class ReliableUdpChannel {
         this.socket = createSocket();
         this.receiverThread = new Thread(this::receiveLoop, "FireflyMC-P2P-UDP-Receiver");
         this.receiverThread.setDaemon(true);
-        this.sendWindow = new SendWindow(executor, this::send, this::handlePeerUnreachable);
+        this.sendWindow = new SendWindow(executor, this::sendAuthenticated, this::handlePeerUnreachable);
     }
 
     public int localPort() {
         return socket.getLocalPort();
-    }
-
-    public CompletableFuture<Boolean> probeAndPunch(P2PJoinInfo info, P2PCandidate peerCandidate, String role) {
-        return probeAndPunch(info,
-                peerCandidate != null && peerCandidate.isValid() ? List.of(peerCandidate) : List.of(),
-                role);
     }
 
     /**
@@ -90,12 +85,16 @@ public class ReliableUdpChannel {
      * 发 punch。任一候选双向打通即视为成功（punchedPeer）。IPv6 候选因通常无 NAT，
      * 无需服务器观测即可直连成功；故成功条件不再强制 observedByServer。
      */
-    public CompletableFuture<Boolean> probeAndPunch(P2PJoinInfo info, List<P2PCandidate> peerCandidates, String role) {
+    /** Relay probe credentials are role-specific; the peer key is shared via authenticated signaling. */
+    public CompletableFuture<Boolean> probeAndPunch(P2PJoinInfo info, List<P2PCandidate> peerCandidates, String role,
+                                                   String peerToken) {
         CompletableFuture<Boolean> result = new CompletableFuture<>();
         if (!info.isUsable()) {
             result.complete(false);
             return result;
         }
+        authenticatedSession = new AuthenticatedP2PSession(new P2PJoinInfo(info.roomId(), info.guestSessionId(),
+                info.p2pSessionId(), peerToken, info.udpHost(), info.udpPort(), info.timeoutSeconds()), role);
         running.set(true);
         for (P2PCandidate candidate : peerCandidates) {
             addCandidate(candidate);
@@ -104,17 +103,18 @@ public class ReliableUdpChannel {
             receiverThread.start();
         }
         InetSocketAddress serverAddress = new InetSocketAddress(info.effectiveUdpHost(), info.udpPort());
+        probeServerAddress = serverAddress;
         int timeout = info.timeoutSeconds() > 0
                 ? info.timeoutSeconds()
                 : RelayConfig.RELAY.SINGLEPLAYER_RELAY_P2P_CONNECT_TIMEOUT_SECONDS.get();
         byte[] probe = UdpPacketCodec.probe(info.roomId(), info.guestSessionId(), role, info.p2pToken());
-        byte[] punch = UdpPacketCodec.punch(info.roomId(), info.guestSessionId(), role, info.p2pToken());
+        byte[] punch = authenticatedSession.punch();
         LOGGER.info("[FireflyMC] P2P {} 开始探测: serverUdpPort={}, localUdp={}, candidates={}, timeout={}s",
             role, serverAddress.getPort(), localPort(), peerCandidatesAddresses.size(), timeout);
         ScheduledFuture<?> probeTask = executor.scheduleAtFixedRate(() -> {
             send(serverAddress, probe);
             for (InetSocketAddress peer : peerCandidatesAddresses) {
-                send(peer, punch);
+                sendAuthenticated(peer, punch);
             }
             if (punchedPeer && !result.isDone()) {
                 LOGGER.info("[FireflyMC] P2P {} 直连/打洞完成: peerUdpPort={}, observedByServer={}",
@@ -189,7 +189,7 @@ public class ReliableUdpChannel {
             }
             int seq = nextSeq.getAndIncrement();
             byte[] packet = UdpPacketCodec.data(streamId, seq, lastAck.get(), (byte) 0, payload, payload.length);
-            send(peer, packet);
+            sendAuthenticated(peer, packet);
             sendWindow.record(seq, packet, peer);
             long totalSent = sentBytes.addAndGet(payload.length);
             long threshold = nextSentLogAt.get();
@@ -225,7 +225,7 @@ public class ReliableUdpChannel {
     public void sendFin(int streamId) {
         InetSocketAddress peer = peerAddress;
         if (peer != null && running.get()) {
-            send(peer, UdpPacketCodec.fin(streamId, nextSeq.getAndIncrement(), lastAck.get()));
+            sendAuthenticated(peer, UdpPacketCodec.fin(streamId, nextSeq.getAndIncrement(), lastAck.get()));
         }
     }
 
@@ -291,26 +291,31 @@ public class ReliableUdpChannel {
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                 socket.receive(packet);
                 byte[] packetBytes = Arrays.copyOfRange(packet.getData(), packet.getOffset(), packet.getOffset() + packet.getLength());
-                if (UdpPacketCodec.isBinaryData(packetBytes)) {
-                    lastReceivedAt = System.currentTimeMillis();
-                    handleDataPacket(packetBytes, packet);
+                InetSocketAddress source = new InetSocketAddress(packet.getAddress(), packet.getPort());
+                byte[] payload = authenticatedSession.receive(source, packetBytes);
+                if (payload == null) {
+                    // Probe replies are diagnostic only and never establish a peer or carry data.
+                    if (source.equals(probeServerAddress)) {
+                        try {
+                            var json = com.google.gson.JsonParser.parseString(new String(packetBytes, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+                            if (json.has("type") && "probe_ack".equals(json.get("type").getAsString())) {
+                                observedByServer = true;
+                            }
+                        } catch (RuntimeException ignored) { }
+                    }
                     continue;
                 }
-                String text = new String(packet.getData(), packet.getOffset(), packet.getLength());
-                if (text.contains("probe_ack")) {
-                    observedByServer = true;
-                    if (!loggedObserved) {
-                        loggedObserved = true;
-                        LOGGER.info("[FireflyMC] P2P 已被服务端观测到: {}", text);
-                    }
-                } else if (text.contains("punch")) {
+                peerAddress = authenticatedSession.peer();
+                lastReceivedAt = System.currentTimeMillis();
+                if (AuthenticatedP2PSession.isPunch(payload)) {
+                    if (!punchedPeer) sendAuthenticated(peerAddress, authenticatedSession.punch());
                     punchedPeer = true;
-                    lastReceivedAt = System.currentTimeMillis();
-                    peerAddress = new InetSocketAddress(packet.getAddress(), packet.getPort());
                     if (!loggedPunch) {
                         loggedPunch = true;
                         LOGGER.info("[FireflyMC] P2P 收到对端 punch: udpPort={}", peerAddress.getPort());
                     }
+                } else if (UdpPacketCodec.isBinaryData(payload)) {
+                    handleDataPacket(payload);
                 }
             } catch (IOException e) {
                 if (running.get()) {
@@ -320,12 +325,11 @@ public class ReliableUdpChannel {
         }
     }
 
-    private void handleDataPacket(byte[] bytes, DatagramPacket source) {
+    private void handleDataPacket(byte[] bytes) {
         UdpPacketCodec.DecodedData decoded = UdpPacketCodec.decodeData(bytes);
         if (decoded == null) {
             return;
         }
-        peerAddress = new InetSocketAddress(source.getAddress(), source.getPort());
         if ((decoded.flags() & UdpPacketCodec.FLAG_ACK) != 0) {
             sendWindow.acknowledge(decoded.ack());
             return;
@@ -334,7 +338,7 @@ public class ReliableUdpChannel {
             LOGGER.info("[FireflyMC] P2P 收到对端 FIN，关闭通道: stream={}", decoded.streamId());
             InetSocketAddress peer = peerAddress;
             if (peer != null) {
-                send(peer, UdpPacketCodec.ack(decoded.streamId(), decoded.seq()));
+                sendAuthenticated(peer, UdpPacketCodec.ack(decoded.streamId(), decoded.seq()));
             }
             close();
             return;
@@ -344,7 +348,7 @@ public class ReliableUdpChannel {
         InetSocketAddress peer = peerAddress;
         if (peer != null) {
             ReorderBuffer reorder = reorderBuffers.computeIfAbsent(decoded.streamId(), ignored -> new ReorderBuffer());
-            send(peer, UdpPacketCodec.ack(decoded.streamId(), reorder.ackSeq()));
+            sendAuthenticated(peer, UdpPacketCodec.ack(decoded.streamId(), reorder.ackSeq()));
         }
         OutputStream output = outputs.get(decoded.streamId());
         if (output != null && decoded.payload().length > 0) {
@@ -378,6 +382,11 @@ public class ReliableUdpChannel {
         } catch (IOException e) {
             LOGGER.debug("[FireflyMC] P2P stream write failed: {}", e.getMessage());
         }
+    }
+
+    private void sendAuthenticated(InetSocketAddress target, byte[] bytes) {
+        AuthenticatedP2PSession session = authenticatedSession;
+        if (session != null) send(target, session.seal(bytes));
     }
 
     private void send(InetSocketAddress target, byte[] bytes) {
