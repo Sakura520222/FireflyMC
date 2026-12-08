@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -37,8 +36,8 @@ import java.util.Map;
 public final class OfficialServerListBridge {
     private static final Logger LOGGER = LoggerFactory.getLogger(OfficialServerListBridge.class);
 
-    /** 官方条目对应的 ServerData，按归一化地址缓存：同一会话内复用 ping 结果、图标与资源包选择 */
-    private static final Map<String, ServerData> SERVER_DATA = new HashMap<>();
+    /** 同一列表重建时复用 ping；新列表（刷新 / 重新打开）只保留图标与资源包选择。 */
+    private static final OfficialServerDataCache SERVER_DATA = new OfficialServerDataCache();
 
     /** 当前的多人游戏界面及其列表控件；界面关闭时清空，避免持有界面引用 */
     private static JoinMultiplayerScreen screen;
@@ -59,6 +58,7 @@ public final class OfficialServerListBridge {
             return;
         }
         official.ensureLoaded();
+        SERVER_DATA.forList(selectionList);
         screen = multiplayerScreen;
         list = selectionList;
         official.setChangeListener(OfficialServerListBridge::rebuildIfShowing);
@@ -100,6 +100,9 @@ public final class OfficialServerListBridge {
             return;
         }
         official.ensureLoaded();
+        // 原版刷新会创建全新的列表控件。不能把旧 SUCCESSFUL / UNREACHABLE / PINGING
+        // 状态带入新列表，否则 OnlineServerEntry.render 永远不会再次触发 ping。
+        SERVER_DATA.forList(selectionList);
         screen = multiplayerScreen;
         list = selectionList;
 
@@ -121,7 +124,7 @@ public final class OfficialServerListBridge {
             entries.add(serverData(server, official));
         }
         // 已下架的地址不再保留其 ServerData
-        SERVER_DATA.keySet().removeIf(key -> !official.isOfficial(key));
+        SERVER_DATA.entries().keySet().removeIf(key -> !official.isOfficial(key));
 
         // 此时列表控件里依次是：玩家自己的服务器 → 局域网分区 → 公开大厅房间。插在局域网分区之前
         int index = multiplayerScreen.getServers().size();
@@ -200,14 +203,14 @@ public final class OfficialServerListBridge {
 
     private static ServerData serverData(OfficialServer server, OfficialServerList official) {
         String key = server.normalizedAddress();
-        ServerData data = SERVER_DATA.get(key);
+        ServerData data = SERVER_DATA.entries().get(key);
         if (data == null) {
             data = new ServerData(server.name(), server.address(), ServerData.Type.OTHER);
             OfficialServerList.SavedState saved = official.savedState(key);
             if (saved != null) {
                 applySaved(data, saved);
             }
-            SERVER_DATA.put(key, data);
+            SERVER_DATA.entries().put(key, data);
         }
         // 名称或地址写法可能被后台改过，以本次下发的为准
         data.name = server.name();
@@ -236,7 +239,7 @@ public final class OfficialServerListBridge {
     /** 把内存里的图标 / 资源包选择写回列表状态，下次落盘时带上。 */
     private static void syncSavedState() {
         OfficialServerList official = OfficialServerList.getInstance();
-        for (Map.Entry<String, ServerData> entry : SERVER_DATA.entrySet()) {
+        for (Map.Entry<String, ServerData> entry : SERVER_DATA.entries().entrySet()) {
             ServerData data = entry.getValue();
             byte[] icon = data.getIconBytes();
             official.updateState(entry.getKey(),
