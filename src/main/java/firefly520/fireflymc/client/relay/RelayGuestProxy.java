@@ -16,6 +16,9 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -157,14 +160,16 @@ public class RelayGuestProxy {
                 byte[] streamBytes = streamId.getBytes(StandardCharsets.UTF_8);
                 System.arraycopy(streamBytes, 0, frame, 0, STREAM_ID_LENGTH);
                 System.arraycopy(buffer, 0, frame, STREAM_ID_LENGTH, read);
-                RelayLobbyWebSocketClient.getInstance().sendBinary(ByteBuffer.wrap(frame));
+                RelayLobbyWebSocketClient.getInstance().sendBinary(ByteBuffer.wrap(frame)).get(10, TimeUnit.SECONDS);
                 guestToRelayBytes.addAndGet(read);
                 if (read > 1000) {
                     LOGGER.debug("[FireflyMC] Guest 本地→relay: {} bytes, total guest→relay: {} KB", read, guestToRelayBytes.get() / 1024);
                 }
             }
-        } catch (IOException e) {
+        } catch (IOException | ExecutionException | TimeoutException e) {
             LOGGER.debug("[FireflyMC] Guest 本地代理流关闭: {}", e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } finally {
             LOGGER.info("[FireflyMC] Guest 流结束: streamId={}, sent {} KB, recv {} KB", streamId, guestToRelayBytes.get() / 1024, relayToGuestBytes.get() / 1024);
             closeStream(streamId, "local_closed");

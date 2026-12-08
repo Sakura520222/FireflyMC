@@ -8,14 +8,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
@@ -42,8 +41,8 @@ public final class RelayLobbyWebSocketClient {
     private RelayGuestProxy guestProxy;
     private RelayHostBridge hostBridge;
     private CompletableFuture<RelayControlMessage> pendingJoin;
-    private final StringBuilder textAccumulator = new StringBuilder();
-    private ByteBuffer binaryAccumulator = null;
+    private final Semaphore pendingControls = new Semaphore(128);
+    private final Semaphore pendingBinaryFrames = new Semaphore(RelayHostBridge.MAX_STREAMS);
     private long lastLobbyListRequestAt = 0L;
 
     private RelayLobbyWebSocketClient() {
@@ -131,29 +130,38 @@ public final class RelayLobbyWebSocketClient {
     }
 
     public void sendControl(RelayLobbyMessage message) {
+        if (!connected.get() && "stream_close".equals(message.type())) return;
+        if (!pendingControls.tryAcquire()) return;
         executor.execute(() -> {
             try {
                 ensureConnected();
                 send(message);
             } catch (Exception e) {
                 LOGGER.debug("[FireflyMC] 发送 relay 控制消息失败: {}", e.getMessage());
+            } finally {
+                pendingControls.release();
             }
         });
     }
 
     /**
-     * 异步发送二进制帧。不使用 executor 以避免阻塞单线程调度器。
+     * 异步发送二进制帧。调用者等待返回的 future 以限制每个 stream 的在途缓存。
      * 二进制数据量大且频繁，不能排队到单线程 executor 中。
      */
-    public void sendBinary(ByteBuffer buffer) {
+    public CompletableFuture<?> sendBinary(ByteBuffer buffer) {
+        if (buffer.remaining() > BoundedRelayListener.MAX_BINARY_BYTES || !pendingBinaryFrames.tryAcquire()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Relay binary send budget exhausted"));
+        }
         try {
             if (webSocket != null && connected.get()) {
                 // 异步发送，不阻塞，不使用 executor
-                webSocket.sendBinary(buffer, true);
+                return webSocket.sendBinary(buffer, true).whenComplete((ignored, error) -> pendingBinaryFrames.release());
             }
         } catch (Exception e) {
             LOGGER.debug("[FireflyMC] 发送 relay 二进制数据失败: {}", e.getMessage());
         }
+        pendingBinaryFrames.release();
+        return CompletableFuture.failedFuture(new IllegalStateException("Relay lobby WebSocket is not connected"));
     }
 
     private void ensureConnected() {
@@ -170,87 +178,19 @@ public final class RelayLobbyWebSocketClient {
 
         CompletableFuture<WebSocket> connectFuture = client.newWebSocketBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
-                .buildAsync(uri, new WebSocket.Listener() {
-                    @Override
-                    public void onOpen(WebSocket webSocket) {
-                        connected.set(true);
-                        LOGGER.info("[FireflyMC] 单人世界公开大厅连接成功");
-                        webSocket.request(1);
-                    }
-
-                    @Override
-                    public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
-                        textAccumulator.append(data);
-                        if (last) {
-                            String json = textAccumulator.toString();
-                            textAccumulator.setLength(0);
-                            LOGGER.debug("[FireflyMC] 收到公开大厅文本消息: {}", sanitizeRelayJsonForLog(json));
-                            handleTextMessage(json);
-                        }
-                        webSocket.request(1);
-                        return CompletableFuture.completedFuture(null);
-                    }
-
-                    @Override
-                    public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last) {
-                        ByteBuffer slice = data.slice();
-                        if (!last) {
-                            // 累积分片
-                            if (binaryAccumulator == null) {
-                                binaryAccumulator = ByteBuffer.allocate(slice.remaining() * 4);
-                            }
-                            // 如果空间不够，扩容
-                            if (binaryAccumulator.remaining() < slice.remaining()) {
-                                int newCapacity = (binaryAccumulator.position() + slice.remaining()) * 2;
-                                ByteBuffer newBuf = ByteBuffer.allocate(newCapacity);
-                                binaryAccumulator.flip();
-                                newBuf.put(binaryAccumulator);
-                                binaryAccumulator = newBuf;
-                            }
-                            binaryAccumulator.put(slice);
-                            webSocket.request(1);
-                            return CompletableFuture.completedFuture(null);
-                        }
-                        // last=true: 合并累积数据（如果有）
-                        ByteBuffer fullData;
-                        if (binaryAccumulator != null && binaryAccumulator.position() > 0) {
-                            binaryAccumulator.put(slice);
-                            binaryAccumulator.flip();
-                            fullData = binaryAccumulator;
-                            binaryAccumulator = null;
-                        } else {
-                            fullData = slice;
-                            binaryAccumulator = null;
-                        }
-                        byte[] bytes = new byte[fullData.remaining()];
-                        fullData.get(bytes);
-                        String message = new String(bytes, StandardCharsets.UTF_8);
-                        if (message.startsWith("{")) {
-                            LOGGER.debug("[FireflyMC] 收到公开大厅二进制JSON消息: {}", sanitizeRelayJsonForLog(message));
-                            handleTextMessage(message);
-                        } else {
-                            handleBinaryFrame(bytes);
-                        }
-                        webSocket.request(1);
-                        return CompletableFuture.completedFuture(null);
-                    }
-
-                    @Override
-                    public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
-                        connected.set(false);
-                        LOGGER.info("[FireflyMC] 单人世界公开大厅连接关闭: {} - {}", statusCode, reason);
-                        return CompletableFuture.completedFuture(null);
-                    }
-
-                    @Override
-                    public void onError(WebSocket webSocket, Throwable error) {
-                        connected.set(false);
-                        LOGGER.warn("[FireflyMC] 单人世界公开大厅连接错误: {}", error.getMessage());
-                    }
-                });
+                .buildAsync(uri, new BoundedRelayListener(this::handleTextMessage, this::handleBinaryFrame,
+                        () -> connected.set(true), this::transportClosed));
 
         webSocket = connectFuture.join();
         waitUntilOpen();
+    }
+
+    private void transportClosed() {
+        connected.set(false);
+        stopHeartbeat();
+        RelayHostBridge bridge = hostBridge;
+        hostBridge = null;
+        if (bridge != null) bridge.stop();
     }
 
     private void waitUntilOpen() {
