@@ -599,6 +599,24 @@ public final class StoryChapter1GameTests {
                         "Retries must cap at MAX_YSM_APPLY_ATTEMPTS");
                     helper.assertFalse(npcService.needsYsmReconciliation(),
                         "Must stop retrying after reaching cap");
+                    helper.assertTrue(firefly.isAlive() && overworld.getEntity(firefly.getUUID()) == firefly,
+                        "Retry cap must NEVER discard or remove Firefly NPC");
+
+                    // Step 6: Verify YSM registry probe exception degrades cleanly in place without removing NPC.
+                    npcService.setYsmRegistryProbe(srv -> {
+                        throw new IllegalStateException("simulated invokeStatic failure");
+                    });
+                    var probeErrorReport = npcService.reconcileFireflyEntity(
+                        overworld, bound, firefly, "test_probe_exception").orElseThrow();
+                    helper.assertValueEqual(probeErrorReport.status(),
+                        FireflyNpcService.YsmApplyStatus.APPLIED_FALLBACK_YSM_UNAVAILABLE,
+                        "Probe exception must fall back to direct in-place write");
+                    helper.assertTrue(firefly.isAlive(),
+                        "Probe exception must NEVER remove Firefly NPC");
+                    helper.assertValueEqual(
+                        npcService.inspectMaidYsmModelId(firefly).orElse(""),
+                        Chapter1Ids.YSM_FIREFLY_MODEL_ID,
+                        "Fallback write after probe exception must preserve canonical .ysm model ID");
                 }
             }
         } finally {
@@ -680,6 +698,260 @@ public final class StoryChapter1GameTests {
         } finally {
             cleanupFireflyEntity(overworld, sites);
             sites.clear();
+            world.deserializeNBT(server.registryAccess(), worldBefore);
+            world.setDirty();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "story_empty", batch = "story-chapter1-npc-persistence", timeoutTicks = 600)
+    public static void fireflyNpcNeverTeleportsToOriginAndSurvivesSiteRebuildDeathUnloadRelogin(
+        GameTestHelper helper
+    ) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel overworld = server.overworld();
+        Chapter1WorldSites sites = Chapter1WorldSites.get(server);
+        Chapter1Runtime runtime = Chapter1Runtime.instance();
+        FireflyNpcService npcService = runtime.fireflyNpc();
+        WorldStoryState world = WorldStoryState.get(server);
+        CompoundTag worldBefore = world.serializeNBT(server.registryAccess());
+
+        try {
+            sites.clear();
+            try (PlayerSession session = new PlayerSession(helper, UUID.randomUUID(), "ch1-persist-1")) {
+                completePersonalPrologue(session.player);
+                runPendingTasksAndFlush(server);
+                Chapter1WorldSites bound = runtime.ensureStationForPlayer(session.player);
+                BlockPos origin = bound.stationOrigin().orElseThrow();
+                BlockPos anchor = bound.fireflyAnchor().orElseThrow();
+                Entity firefly = bound.fireflyEntityUuid().map(overworld::getEntity).orElse(null);
+                helper.assertTrue(firefly != null && firefly.isAlive(), "Firefly NPC must spawn alive");
+
+                // 1. Root-cause regression: EntityMaid must disable Home Mode, pin SchedulePos to anchor,
+                //    persist EntityMaid.DATA_INVULNERABLE=true, and NEVER teleport to (0,0,0) across 85 ticks
+                //    (>2 cycles of SchedulePos.tick()'s tickCount % 40 == 0 check).
+                if (npcService.isMaidEntity(firefly)) {
+                    helper.assertFalse(npcService.isMaidHomeModeEnabled(firefly),
+                        "EntityMaid Home Mode MUST be disabled so SchedulePos.tick() never teleports Firefly to (0,0,0)");
+                    helper.assertTrue(npcService.isMaidInvulnerableFlag(firefly),
+                        "EntityMaid DATA_INVULNERABLE must be true so Invulnerable persists in NBT");
+                    helper.assertValueEqual(npcService.inspectMaidScheduleWorkPos(firefly).orElse(null), anchor,
+                        "EntityMaid SchedulePos workPos must be pinned to fireflyAnchor");
+
+                    // Simulate an existing broken save where MaidIsHome=1, SchedulePos=[0,0,0], and NPC is stranded near (0,y,0).
+                    firefly520.fireflymc.story.chapter1.ServerSafeMemberAccess.invokeVoid(
+                        firefly, "setHomeModeEnable",
+                        java.lang.invoke.MethodType.methodType(void.class, boolean.class), true);
+                    firefly.teleportTo(0.5D, anchor.getY(), 0.5D);
+                    NeoForge.EVENT_BUS.post(
+                        new net.neoforged.neoforge.event.entity.EntityJoinLevelEvent(firefly, overworld, true));
+                    runPendingTasksAndFlush(server);
+
+                    helper.assertFalse(npcService.isMaidHomeModeEnabled(firefly),
+                        "EntityJoinLevel self-healing must turn off legacy Home Mode");
+                    helper.assertTrue(
+                        firefly.distanceToSqr(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D) <= 2.25D,
+                        "Legacy stranded Firefly NPC near (0,0,0) must be pulled back to station anchor");
+                }
+
+                for (int i = 0; i < 85; i++) {
+                    firefly.tick();
+                }
+                helper.assertTrue(firefly.isAlive(), "Firefly must remain alive after 85 ticks");
+                helper.assertTrue(
+                    firefly.distanceToSqr(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D) <= 2.25D,
+                    "Firefly must remain at station anchor after 85 ticks (no teleport to origin)");
+
+                // 2. Site rebuild recovery: remove Firefly + break staircase -> ensureStationBound must rebuild
+                //    station AND respawn Firefly at anchor!
+                UUID beforeRebuildUuid = firefly.getUUID();
+                firefly.discard();
+                BlockPos brokenStep5 = origin.offset(
+                    firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder.STAIR_COLUMN_X,
+                    5,
+                    firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder.STAIR_START_Z + 1 - 5
+                );
+                overworld.setBlock(brokenStep5, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(),
+                    net.minecraft.world.level.block.Block.UPDATE_ALL);
+                firefly520.fireflymc.story.chapter1.Chapter1SiteBuilder.ensureStationBound(overworld, origin);
+                Entity afterRebuild = bound.fireflyEntityUuid().map(overworld::getEntity).orElse(null);
+                helper.assertTrue(afterRebuild != null && afterRebuild.isAlive(),
+                    "Station integrity rebuild must respawn missing Firefly NPC at anchor");
+                helper.assertFalse(beforeRebuildUuid.equals(afterRebuild.getUUID()),
+                    "Respawned Firefly after rebuild must bind new UUID");
+                helper.assertTrue(
+                    afterRebuild.distanceToSqr(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D) <= 2.25D,
+                    "Respawned Firefly after site rebuild must stand at station anchor");
+
+                // 3. Death protection & recovery: normal/genericKill damage is blocked by HIGHEST damage
+                //    guard; if something bypasses LivingIncomingDamageEvent and invokes die() directly,
+                //    LivingDeathEvent listener automatically respawns Firefly at anchor!
+                UUID deadUuid = afterRebuild.getUUID();
+                afterRebuild.hurt(overworld.damageSources().genericKill(), Float.MAX_VALUE);
+                helper.assertTrue(afterRebuild.isAlive(),
+                    "HIGHEST incoming damage listener must protect Firefly from damage");
+                if (afterRebuild instanceof net.minecraft.world.entity.LivingEntity living) {
+                    living.setHealth(0.0F);
+                    living.die(overworld.damageSources().genericKill());
+                    living.discard();
+                } else {
+                    afterRebuild.discard();
+                }
+                runPendingTasksAndFlush(server);
+                Entity afterDeath = bound.fireflyEntityUuid().map(overworld::getEntity).orElse(null);
+                helper.assertTrue(afterDeath != null && afterDeath.isAlive(),
+                    "Firefly NPC must automatically respawn at anchor after death");
+                helper.assertFalse(deadUuid.equals(afterDeath.getUUID()),
+                    "Dead Firefly UUID must be replaced by live recovered NPC");
+                helper.assertTrue(
+                    afterDeath.distanceToSqr(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D) <= 2.25D,
+                    "Recovered Firefly after death must stand at station anchor");
+
+                // 4. Chunk unload + NBT save/reload round-trip + stray duplicate cleanup!
+                CompoundTag savedNbt = new CompoundTag();
+                String entityTypeId = net.minecraft.world.entity.EntityType.getKey(afterDeath.getType()).toString();
+                savedNbt.putString("id", entityTypeId);
+                afterDeath.saveWithoutId(savedNbt);
+                afterDeath.remove(Entity.RemovalReason.UNLOADED_TO_CHUNK);
+
+                Entity reloaded = net.minecraft.world.entity.EntityType.create(savedNbt, overworld).orElse(null);
+                helper.assertTrue(reloaded != null, "Firefly NBT must deserialize cleanly after chunk unload");
+                overworld.addFreshEntity(reloaded);
+                runPendingTasksAndFlush(server);
+                helper.assertTrue(reloaded.isAlive(), "Reloaded Firefly must be alive");
+                helper.assertTrue(reloaded.isInvulnerable(), "Vanilla invulnerable flag must survive NBT reload");
+                if (npcService.isMaidEntity(reloaded)) {
+                    helper.assertTrue(npcService.isMaidInvulnerableFlag(reloaded),
+                        "EntityMaid DATA_INVULNERABLE must survive NBT save/reload");
+                    helper.assertFalse(npcService.isMaidHomeModeEnabled(reloaded),
+                        "EntityMaid Home Mode must remain disabled after NBT save/reload");
+                    helper.assertValueEqual(
+                        npcService.inspectMaidYsmModelId(reloaded).orElse(""),
+                        npcService.effectiveYsmModelId(),
+                        "EntityMaid YSM model ID must remain valid after NBT reload");
+                }
+
+                // Simulate a stray duplicate Firefly joining from an old save -> must be deduplicated cleanly!
+                Entity strayDup = reloaded.getType().create(overworld);
+                helper.assertTrue(strayDup != null, "Stray duplicate test entity must instantiate");
+                strayDup.addTag(Chapter1Ids.ENTITY_TAG_FIREFLY_NPC);
+                strayDup.moveTo(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D, 0.0F, 0.0F);
+                overworld.addFreshEntity(strayDup);
+                runPendingTasksAndFlush(server);
+                helper.assertFalse(strayDup.isAlive(),
+                    "Stray duplicate Firefly NPC joining while canonical NPC is alive must be discarded");
+                helper.assertTrue(reloaded.isAlive(),
+                    "Canonical Firefly NPC must remain alive after stray duplicate cleanup");
+            }
+
+            // 5. Player relogin: reopen fresh PlayerSession, trigger StartTracking -> Firefly still present & valid!
+            try (PlayerSession relogin = new PlayerSession(helper, UUID.randomUUID(), "ch1-persist-2")) {
+                Entity fireflyAfterRelogin = sites.fireflyEntityUuid().map(overworld::getEntity).orElse(null);
+                helper.assertTrue(fireflyAfterRelogin != null && fireflyAfterRelogin.isAlive(),
+                    "Firefly NPC must remain alive after player relogin");
+                NeoForge.EVENT_BUS.post(
+                    new net.neoforged.neoforge.event.entity.player.PlayerEvent.StartTracking(
+                        relogin.player, fireflyAfterRelogin));
+                if (npcService.isMaidEntity(fireflyAfterRelogin)) {
+                    helper.assertTrue(npcService.isMaidYsmEnabled(fireflyAfterRelogin),
+                        "Firefly YSM flag must remain enabled after relogin");
+                    helper.assertValueEqual(
+                        npcService.inspectMaidYsmModelId(fireflyAfterRelogin).orElse(""),
+                        npcService.effectiveYsmModelId(),
+                        "Firefly YSM model ID must remain intact after relogin");
+                }
+            }
+        } finally {
+            cleanupFireflyEntity(overworld, sites);
+            sites.clear();
+            world.deserializeNBT(server.registryAccess(), worldBefore);
+            world.setDirty();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "story_empty", batch = "story-chapter1-encounter-isolation", timeoutTicks = 400)
+    public static void prologueEncounterCleanupNeverRemovesFireflyOrMaid(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel overworld = server.overworld();
+        WorldStoryState world = WorldStoryState.get(server);
+        Chapter1WorldSites ch1Sites = Chapter1WorldSites.get(server);
+        firefly520.fireflymc.story.prologue.PrologueWorldSites prologueSites =
+            firefly520.fireflymc.story.prologue.PrologueWorldSites.get(server);
+        CompoundTag worldBefore = world.serializeNBT(server.registryAccess());
+        Difficulty difficultyBefore = server.getWorldData().getDifficulty();
+        boolean spawningBefore = server.getGameRules().getBoolean(
+            net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING);
+
+        try {
+            ch1Sites.clear();
+            prologueSites.clear();
+            server.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING)
+                .set(true, server);
+            server.setDifficulty(Difficulty.NORMAL, true);
+            runPendingTasksAndFlush(server);
+
+            Chapter1Runtime ch1 = Chapter1Runtime.instance();
+            firefly520.fireflymc.story.prologue.PrologueRuntime prologue =
+                firefly520.fireflymc.story.prologue.PrologueRuntime.instance();
+
+            try (
+                PlayerSession ch1Player = new PlayerSession(helper, UUID.randomUUID(), "ch1-enc-ch1");
+                PlayerSession fighter = new PlayerSession(helper, UUID.randomUUID(), "ch1-enc-fight")
+            ) {
+                completePersonalPrologue(ch1Player.player);
+                runPendingTasksAndFlush(server);
+                Chapter1WorldSites bound = ch1.ensureStationForPlayer(ch1Player.player);
+                Entity firefly = bound.fireflyEntityUuid().map(overworld::getEntity).orElse(null);
+                helper.assertTrue(firefly != null && firefly.isAlive(), "Firefly NPC must spawn alive");
+                UUID fireflyUuid = firefly.getUUID();
+                BlockPos fireflyAnchor = bound.fireflyAnchor().orElseThrow();
+
+                // Run Prologue encounter start -> retreat -> restart -> Peaceful pause -> restart -> logout cleanup
+                // in the exact same Overworld dimension.
+                firefly520.fireflymc.story.prologue.PrologueWorldSites pSites =
+                    prologue.ensureSitesForPlayer(fighter.player);
+                helper.assertTrue(
+                    prologue.encounters().startOrResumeEncounter(fighter.player, pSites),
+                    "Stage 4 encounter must start in overworld");
+                prologue.encounters().retreatPlayer(fighter.player, pSites);
+                helper.assertTrue(firefly.isAlive() && overworld.getEntity(fireflyUuid) == firefly,
+                    "Encounter retreat cleanup must NOT remove Firefly NPC");
+
+                helper.assertTrue(
+                    prologue.encounters().startOrResumeEncounter(fighter.player, pSites),
+                    "Stage 4 encounter must resume cleanly");
+                server.setDifficulty(Difficulty.PEACEFUL, true);
+                runPendingTasksAndFlush(server);
+                helper.assertTrue(firefly.isAlive() && overworld.getEntity(fireflyUuid) == firefly,
+                    "Peaceful difficulty encounter cleanup must NOT remove Firefly NPC");
+
+                server.setDifficulty(Difficulty.NORMAL, true);
+                runPendingTasksAndFlush(server);
+                helper.assertTrue(
+                    prologue.encounters().startOrResumeEncounter(fighter.player, pSites),
+                    "Stage 4 encounter must resume after Peaceful");
+                prologue.encounters().onPlayerLoggedOut(fighter.player);
+
+                helper.assertTrue(firefly.isAlive() && overworld.getEntity(fireflyUuid) == firefly,
+                    "Encounter logout cleanup must NOT remove Firefly NPC");
+                helper.assertTrue(
+                    firefly.distanceToSqr(
+                        fireflyAnchor.getX() + 0.5D, fireflyAnchor.getY(), fireflyAnchor.getZ() + 0.5D) <= 2.25D,
+                    "Firefly NPC must remain at her station anchor after all encounter cleanups");
+                if (ch1.fireflyNpc().isMaidEntity(firefly)) {
+                    helper.assertTrue(ch1.fireflyNpc().isMaidYsmEnabled(firefly),
+                        "EntityMaid YSM flag must stay intact after encounter cleanups");
+                }
+            }
+        } finally {
+            firefly520.fireflymc.story.prologue.PrologueRuntime.instance().encounters().clearAll();
+            cleanupFireflyEntity(overworld, ch1Sites);
+            ch1Sites.clear();
+            prologueSites.clear();
+            server.setDifficulty(difficultyBefore, true);
+            server.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING)
+                .set(spawningBefore, server);
             world.deserializeNBT(server.registryAccess(), worldBefore);
             world.setDirty();
         }
@@ -855,6 +1127,15 @@ public final class StoryChapter1GameTests {
 
     private static void cleanupFireflyEntity(ServerLevel overworld, Chapter1WorldSites sites) {
         sites.fireflyEntityUuid().map(overworld::getEntity).ifPresent(Entity::discard);
+        sites.fireflyAnchor().ifPresent(anchor -> {
+            for (Entity stray : overworld.getEntities(
+                (Entity) null,
+                new net.minecraft.world.phys.AABB(anchor).inflate(24.0D),
+                e -> Chapter1Runtime.instance().fireflyNpc().isFireflyNpc(e)
+            )) {
+                stray.discard();
+            }
+        });
         Chapter1Runtime.instance().dialogue().clearAll();
         Chapter1Runtime.instance().relay().clearAllLeases();
         Chapter1Runtime.instance().fireflyNpc().clearRuntimeState();
