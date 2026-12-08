@@ -36,8 +36,11 @@ public final class ServerAuthenticationGameTests {
     public static java.util.Collection<TestFunction> securityOnly() {
         if (!Boolean.getBoolean("fireflymc.securityAuthTest")) return List.of();
         return List.of(new TestFunction("security-authentication", "security-authentication-isolated",
-                "fireflymc_security:story_empty", 100, 0, true,
-                ServerAuthenticationGameTests::modifiedClientCannotActUntilPasswordVerification));
+                        "fireflymc_security:story_empty", 100, 0, true,
+                        ServerAuthenticationGameTests::modifiedClientCannotActUntilPasswordVerification),
+                new TestFunction("security-authentication", "security-lockout-reconnect",
+                        "fireflymc_security:story_empty", 100, 0, true,
+                        ServerAuthenticationGameTests::reconnectingClientsShareServerFailureBudget));
     }
 
     @GameTest(template = "story_empty", batch = "security-authentication", timeoutTicks = 100)
@@ -45,6 +48,7 @@ public final class ServerAuthenticationGameTests {
         var server = helper.getLevel().getServer();
         boolean before = ServerConfig.SERVER.playerAuthEnabled.get();
         ServerConfig.SERVER.playerAuthEnabled.set(true);
+        PlayerPasswordManager.getInstance().load(server);
         UUID id = UUID.randomUUID();
         String name = "auth-" + id.toString().substring(0, 8);
         var cookie = new CommonListenerCookie(new GameProfile(id, name), 0,
@@ -102,6 +106,77 @@ public final class ServerAuthenticationGameTests {
             ModPayloadHandler.PASSWORD_VERIFIED_PLAYERS.remove(id);
             channel.finishAndReleaseAll();
             ServerConfig.SERVER.playerAuthEnabled.set(before);
+        }
+        helper.succeed();
+    }
+
+    /** Exercise actual manager/login paths, not a cooperative client's local lockout file. */
+    @GameTest(template = "story_empty", batch = "security-authentication", timeoutTicks = 100)
+    public static void reconnectingClientsShareServerFailureBudget(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var manager = PlayerPasswordManager.getInstance();
+        boolean before = ServerConfig.SERVER.playerAuthEnabled.get();
+        int attemptsBefore = ServerConfig.SERVER.playerAuthMaxAttempts.get();
+        int lockoutBefore = ServerConfig.SERVER.playerAuthLockoutMinutes.get();
+        ServerConfig.SERVER.playerAuthEnabled.set(true);
+        ServerConfig.SERVER.playerAuthMaxAttempts.set(3);
+        ServerConfig.SERVER.playerAuthLockoutMinutes.set(1);
+        manager.load(server);
+        String name = "limit-" + UUID.randomUUID().toString().substring(0, 8);
+        try {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                var cookie = new CommonListenerCookie(new GameProfile(UUID.randomUUID(), name), 0,
+                        ClientInformation.createDefault(), false, ConnectionType.NEOFORGE);
+                var player = new ServerPlayer(server, helper.getLevel(), cookie.gameProfile(), cookie.clientInformation());
+                var connection = new Connection(PacketFlow.SERVERBOUND);
+                var channel = new EmbeddedChannel(connection);
+                try {
+                    NetworkRegistry.configureMockConnection(connection);
+                    server.getPlayerList().placeNewPlayer(connection, player, cookie);
+                    if (attempt == 0) {
+                        manager.setPassword(player, "123456789");
+                        manager.startVerification(player);
+                    }
+                    helper.assertTrue(manager.isPendingVerification(player.getUUID()), "budget remains before final failure");
+                    helper.assertTrue(!manager.handlePasswordSubmit(player, "000000"), "wrong password is rejected");
+                    helper.assertTrue(manager.isPendingVerification(player.getUUID()) == (attempt < 2),
+                            "one failed guess per reconnect cumulatively exhausts identity budget");
+                } finally {
+                    manager.cleanupPlayer(player.getUUID());
+                    server.getPlayerList().remove(player);
+                    channel.finishAndReleaseAll();
+                }
+            }
+            // Reload from disk while locked (equivalent to authentication state after restart).
+            manager.load(server);
+            for (ConnectionType type : ConnectionType.values()) {
+                var cookie = new CommonListenerCookie(new GameProfile(UUID.randomUUID(), name.toUpperCase(java.util.Locale.ROOT)),
+                        0, ClientInformation.createDefault(), false, type);
+                var player = new ServerPlayer(server, helper.getLevel(), cookie.gameProfile(), cookie.clientInformation());
+                var connection = new Connection(PacketFlow.SERVERBOUND);
+                var channel = new EmbeddedChannel(connection);
+                try {
+                    if (type == ConnectionType.NEOFORGE) NetworkRegistry.configureMockConnection(connection);
+                    // Do not place vanilla players through unrelated story-sync hooks, which require
+                    // mod channels; exercise the real login auth hook directly with a real listener.
+                    player.connection = new net.minecraft.server.network.ServerGamePacketListenerImpl(server, connection, player, cookie);
+                    firefly520.fireflymc.ModEventHandler.onPlayerLoggedIn(
+                            new net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent(player));
+                    helper.assertTrue(!manager.checkLoginAllowed(player), "server rejects locked connection type " + type);
+                    manager.startVerification(player);
+                    helper.assertTrue(!manager.isPendingVerification(player.getUUID()), "locked identity gets no session " + type);
+                    helper.assertTrue(!manager.handlePasswordSubmit(player, "123456789"), "correct password cannot bypass active lockout " + type);
+                } finally {
+                    manager.cleanupPlayer(player.getUUID());
+                    server.getPlayerList().remove(player);
+                    channel.finishAndReleaseAll();
+                }
+            }
+        } finally {
+            manager.resetPasswordByName(name);
+            ServerConfig.SERVER.playerAuthEnabled.set(before);
+            ServerConfig.SERVER.playerAuthMaxAttempts.set(attemptsBefore);
+            ServerConfig.SERVER.playerAuthLockoutMinutes.set(lockoutBefore);
         }
         helper.succeed();
     }

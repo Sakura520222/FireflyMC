@@ -47,6 +47,11 @@ public class ModEventHandler {
             ModPayloadHandler.PASSWORD_VERIFIED_PLAYERS.remove(playerUuid);
             ServerAuthGate.clear(serverPlayer);
 
+            if (ServerConfig.SERVER.playerAuthEnabled.get()
+                    && !PlayerPasswordManager.getInstance().checkLoginAllowed(serverPlayer)) {
+                return;
+            }
+
             // 发送握手检测包
             PacketDistributor.sendToPlayer(serverPlayer, new ModHandshakePayload());
 

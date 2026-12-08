@@ -14,11 +14,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Type;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.time.Clock;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
@@ -41,6 +43,7 @@ public class PlayerPasswordManager {
 
     private Map<String, PasswordRecord> passwords = new ConcurrentHashMap<>();
     private Path dataFile;
+    private AuthFailureStore failureStore;
 
     // 待验证玩家会话：UUID -> 会话状态
     private final Map<UUID, AuthSession> pendingSessions = new ConcurrentHashMap<>();
@@ -58,6 +61,12 @@ public class PlayerPasswordManager {
 
     public synchronized void load(MinecraftServer server) {
         this.dataFile = server.getServerDirectory().resolve("fireflymc_passwords.json");
+        try {
+            failureStore = new AuthFailureStore(server.getServerDirectory().resolve("fireflymc_auth_failures.json"), Clock.systemUTC());
+        } catch (IOException e) {
+            failureStore = null; // Fail closed rather than silently restore everyone's attempt budget.
+            LOGGER.error("[FireflyMC] 加载服务端密码失败计数失败，拒绝密码认证", e);
+        }
         if (Files.exists(dataFile)) {
             try {
                 String json = Files.readString(dataFile);
@@ -154,6 +163,16 @@ public class PlayerPasswordManager {
 
     // ========== 验证会话管理 ==========
 
+    /** Run before any custom login packets, including for clients without our payload channels. */
+    public boolean checkLoginAllowed(ServerPlayer player) {
+        try {
+            return !rejectLockedPlayer(player);
+        } catch (IOException e) {
+            rejectUnavailableAuth(player, e);
+            return false;
+        }
+    }
+
     /**
      * 开始密码验证流程：将玩家设为待验证状态并发送密码弹窗
      */
@@ -165,14 +184,23 @@ public class PlayerPasswordManager {
         UUID uuid = player.getUUID();
         boolean isFirstTime = !hasPassword(player);
         int maxAttempts = ServerConfig.SERVER.playerAuthMaxAttempts.get();
+        int remainingAttempts;
+        try {
+            if (rejectLockedPlayer(player)) return;
+            remainingAttempts = failureStore.remainingAttempts(player.getGameProfile().getName(), maxAttempts);
+        } catch (IOException e) {
+            rejectUnavailableAuth(player, e);
+            return;
+        }
         String message = isFirstTime ? "请设置你的服务器密码（至少6位纯数字）" : "请输入你的服务器密码";
 
-        AuthSession session = new AuthSession(player.connection, isFirstTime, maxAttempts);
+        cleanupPlayer(uuid); // Only session resources are replaced; identity failure records survive reconnects.
+        AuthSession session = new AuthSession(player.connection, isFirstTime, remainingAttempts);
         pendingSessions.put(uuid, session);
 
         // 发送密码弹窗
         PacketDistributor.sendToPlayer(player, new PasswordPromptPayload(
-                isFirstTime, message, maxAttempts
+                isFirstTime, message, remainingAttempts
         ));
 
         // 设置验证超时
@@ -194,12 +222,22 @@ public class PlayerPasswordManager {
      * @return true 仅表示密码已验证成功；踢出、过期或无会话绝不授予认证。
      */
     public boolean handlePasswordSubmit(ServerPlayer player, String rawPassword) {
+        try {
+            return submitWithFailureBudget(player, rawPassword);
+        } catch (IOException e) {
+            rejectUnavailableAuth(player, e);
+            return false;
+        }
+    }
+
+    private boolean submitWithFailureBudget(ServerPlayer player, String rawPassword) throws IOException {
         UUID uuid = player.getUUID();
         AuthSession session = pendingSessions.get(uuid);
         if (session == null || session.connection != player.connection) {
             // 无待验证会话，忽略
             return false;
         }
+        if (rejectLockedPlayer(player)) return false;
 
         // 客户端已做过格式校验，这里再做一次防御性检查
         if (!isValidPassword(rawPassword)) {
@@ -223,16 +261,17 @@ public class PlayerPasswordManager {
                 PacketDistributor.sendToPlayer(player, new PasswordPromptPayload(false, "", PasswordPromptPayload.AUTH_SUCCESS_SIGNAL));
                 return true;
             } else {
-                session.remainingAttempts--;
+                session.remainingAttempts = failureStore.recordFailure(player.getGameProfile().getName(),
+                        ServerConfig.SERVER.playerAuthMaxAttempts.get(), ServerConfig.SERVER.playerAuthLockoutMinutes.get());
                 if (session.remainingAttempts <= 0) {
                     // 超过最大尝试次数：先下发限流信号，再踢出
                     int lockoutMinutes = ServerConfig.SERVER.playerAuthLockoutMinutes.get();
-                    if (lockoutMinutes > 0) {
+                    if (lockoutMinutes > 0 && player.connection.hasChannel(AuthLockoutPayload.TYPE)) {
                         PacketDistributor.sendToPlayer(player, new AuthLockoutPayload(lockoutMinutes));
                     }
                     String kickMsg = ServerConfig.SERVER.playerAuthKickMessageFailed.get();
                     player.connection.disconnect(Component.literal(kickMsg));
-                    pendingSessions.remove(uuid);
+                    cleanupPlayer(uuid);
                     return false;
                 } else {
                     sendRetryPrompt(player, session, "密码错误，请重新输入");
@@ -252,12 +291,34 @@ public class PlayerPasswordManager {
         ));
     }
 
-    private void completeVerification(ServerPlayer player) {
+    private void completeVerification(ServerPlayer player) throws IOException {
+        failureStore.clearAfterSuccess(player.getGameProfile().getName());
         UUID uuid = player.getUUID();
         AuthSession session = pendingSessions.remove(uuid);
         if (session != null && session.timeoutFuture != null) {
             session.timeoutFuture.cancel(false);
         }
+    }
+
+    /** Always disconnect on the server; the optional payload is only a convenience for stock clients. */
+    private boolean rejectLockedPlayer(ServerPlayer player) throws IOException {
+        if (failureStore == null) throw new IOException("Server authentication failure store unavailable");
+        long remaining = failureStore.remainingLockoutMillis(player.getGameProfile().getName());
+        if (remaining <= 0) return false;
+        cleanupPlayer(player.getUUID());
+        int minutes = (int) Math.max(1, (remaining + 59_999) / 60_000);
+        if (player.connection.hasChannel(AuthLockoutPayload.TYPE)) {
+            PacketDistributor.sendToPlayer(player, new AuthLockoutPayload(minutes));
+        }
+        player.connection.disconnect(Component.literal("密码错误次数过多，请在 " + minutes + " 分钟后重试"));
+        return true;
+    }
+
+    private void rejectUnavailableAuth(ServerPlayer player, IOException error) {
+        failureStore = null; // A failed write must not leave an unpersisted reset usable on reconnect.
+        LOGGER.error("[FireflyMC] 服务端密码失败计数不可用，拒绝密码认证", error);
+        cleanupPlayer(player.getUUID());
+        player.connection.disconnect(Component.literal("服务器密码认证数据不可用，请联系管理员"));
     }
 
     public boolean isPendingVerification(UUID uuid) {
