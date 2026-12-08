@@ -307,7 +307,9 @@ public final class PrologueEncounterService {
                         boss.getHealth(), boss.getMaxHealth(),
                         active.effectiveHits(), active.usedModBoss())
                 );
-                boss.discard();
+                if (ownerOf(boss) != null) {
+                    boss.discard();
+                }
             } else {
                 discardBoss(overworld, active.bossEntityId());
             }
@@ -380,7 +382,9 @@ public final class PrologueEncounterService {
                 if (raw instanceof LivingEntity boss && boss.isAlive()) {
                     hp = boss.getHealth();
                     maxHp = boss.getMaxHealth();
-                    boss.discard();
+                    if (ownerOf(boss) != null) {
+                        boss.discard();
+                    }
                 } else {
                     Optional<StoryEncounterCheckpoint> prior =
                         progress.encounter(PrologueIds.ENCOUNTER_GATE_GUARDIAN);
@@ -534,7 +538,9 @@ public final class PrologueEncounterService {
                 if (raw instanceof LivingEntity boss && boss.isAlive()) {
                     hp = boss.getHealth();
                     maxHp = boss.getMaxHealth();
-                    boss.discard();
+                    if (ownerOf(boss) != null) {
+                        boss.discard();
+                    }
                 }
                 releaseSlot(ownerId);
 
@@ -581,7 +587,9 @@ public final class PrologueEncounterService {
                 PrologueIds.ENCOUNTER_GATE_GUARDIAN,
                 new StoryEncounterCheckpoint(PHASE_PAUSED, paused.health(), paused.maxHealth(), meta)
             );
-            boss.discard();
+            if (ownerOf(boss) != null) {
+                boss.discard();
+            }
         }
         releaseSlot(player.getUUID());
     }
@@ -625,7 +633,7 @@ public final class PrologueEncounterService {
 
     private static void discardBoss(ServerLevel level, UUID bossId) {
         Entity entity = level.getEntity(bossId);
-        if (entity != null && entity.isAlive()) {
+        if (entity != null && entity.isAlive() && ownerOf(entity) != null) {
             entity.discard();
         }
     }

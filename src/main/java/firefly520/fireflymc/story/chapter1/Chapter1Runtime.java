@@ -32,6 +32,7 @@ import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -80,11 +81,13 @@ public final class Chapter1Runtime {
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, INSTANCE::onEntityInteract);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, INSTANCE::onEntityInteractSpecific);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, INSTANCE::onLivingIncomingDamage);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, INSTANCE::onLivingDeath);
         // Reconcile Firefly NPC YSM fields BEFORE Touhou Little Maid's NORMAL-priority MaidTrackEvent
         // sends SyncYsmMaidDataPackage to tracking clients, so old saves self-heal before sync.
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, INSTANCE::onStartTracking);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onEntityJoinLevel);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onRightClickBlock);
+        NeoForge.EVENT_BUS.addListener(INSTANCE::onPlayerLoggedIn);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onServerStarted);
         NeoForge.EVENT_BUS.addListener(INSTANCE::onServerTick);
@@ -248,6 +251,27 @@ public final class Chapter1Runtime {
         }
     }
 
+    private void onLivingDeath(LivingDeathEvent event) {
+        Entity entity = event.getEntity();
+        if (!fireflyNpc.isFireflyNpc(entity)) {
+            return;
+        }
+        if (!(entity.level() instanceof ServerLevel level)) {
+            return;
+        }
+        MinecraftServer server = level.getServer();
+        String sourceId = event.getSource() != null ? event.getSource().getMsgId() : "unknown";
+        FireflyMCMod.LOGGER.warn(
+            "[Chapter1] Firefly NPC uuid={} died (source={}); scheduling automatic recovery at station anchor",
+            entity.getUUID(), sourceId);
+        server.execute(() -> {
+            Chapter1WorldSites sites = Chapter1WorldSites.get(server);
+            if (sites.isInitialized()) {
+                fireflyNpc.ensureFireflyPresent(server.overworld(), sites, "entity_died");
+            }
+        });
+    }
+
     private void onEntityJoinLevel(EntityJoinLevelEvent event) {
         if (!(event.getLevel() instanceof ServerLevel level)) {
             return;
@@ -257,7 +281,7 @@ public final class Chapter1Runtime {
             return;
         }
         Chapter1WorldSites sites = Chapter1WorldSites.get(level.getServer());
-        fireflyNpc.reconcileFireflyEntity(level, sites, entity, "entity_join_level");
+        fireflyNpc.reconcileOnEntityJoin(level, sites, entity);
     }
 
     private void onStartTracking(PlayerEvent.StartTracking event) {
@@ -274,6 +298,7 @@ public final class Chapter1Runtime {
         Chapter1WorldSites sites = Chapter1WorldSites.get(level.getServer());
         Optional<FireflyNpcService.YsmApplyReport> reportOpt =
             fireflyNpc.reconcileFireflyEntity(level, sites, target, "player_start_tracking");
+        fireflyNpc.flushPendingNotice(player, level);
         if (fireflyNpc.isMaidEntity(target)) {
             boolean isYsm = fireflyNpc.isMaidYsmEnabled(target);
             String modelId = fireflyNpc.inspectMaidYsmModelId(target).orElse("");
@@ -314,6 +339,12 @@ public final class Chapter1Runtime {
         if (outcome != Chapter1RelayService.InteractionOutcome.IGNORED) {
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);
+        }
+    }
+
+    private void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            fireflyNpc.flushPendingNotice(player, player.server.overworld());
         }
     }
 
@@ -433,7 +464,7 @@ public final class Chapter1Runtime {
             ServerLevel overworld = server.overworld();
             BlockPos anchor = sites.stationOrigin().orElseGet(overworld::getSharedSpawnPos);
             Chapter1SiteBuilder.ensureStationBound(overworld, anchor);
-            fireflyNpc.ensureFireflyPresent(overworld, sites);
+            fireflyNpc.ensureFireflyPresent(overworld, sites, "server_started");
         }
     }
 

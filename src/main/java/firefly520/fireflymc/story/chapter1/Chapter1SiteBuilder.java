@@ -82,6 +82,7 @@ public final class Chapter1SiteBuilder {
             BlockPos existingOrigin = sites.stationOrigin()
                 .orElseGet(() -> findSafeFallbackOrigin(level, anchorPos));
             boolean usedNatural = sites.usedNaturalWatchtower();
+            boolean relocated = false;
             rebuildStationAtOrigin(level, sites, existingOrigin, usedNatural);
             IntegrityReport rebuiltReport = validateSiteIntegrity(level, sites);
             if (!rebuiltReport.valid()) {
@@ -90,7 +91,9 @@ public final class Chapter1SiteBuilder {
                     existingOrigin.toShortString(), String.join("; ", rebuiltReport.failures()));
                 BlockPos safeOrigin = findSafeFallbackOrigin(level, anchorPos);
                 rebuildStationAtOrigin(level, sites, safeOrigin, false);
+                relocated = true;
             }
+            Chapter1Runtime.instance().fireflyNpc().ensureFireflyAfterSiteRebuild(level, sites, relocated);
             return sites;
         }
 
