@@ -11,8 +11,8 @@
 
 ### 相关仓库与实机路径
 
-- 云端服务器源码（Python，含中继与官网）：`/home/firefly/Projects/firefly_mc`（Linux）、`C:\Users\Firefly\Documents\Projects\firefly_mc`（Windows）。
-- 移动端论坛 App（Android，Kotlin/Compose，开发机）：`/home/firefly/Projects/FireflyMC-APP`（Linux）、`C:\Users\Firefly\Documents\Projects\FireflyMC-APP`（Windows）。
+- 云端服务器源码（Python，含中继与官网）：`C:\Users\Firefly\Documents\Projects\FireflyMC\firefly_mc`（Windows）。
+- 移动端论坛 App（Android，Kotlin/Compose，开发机）：`C:\Users\Firefly\Documents\Projects\FireflyMC\FireflyMC-APP`（Windows）。
 - 整合包实机安装（版本隔离实例，game dir 即该目录）：`D:\Game\MC\.minecraft\versions\FireflyMC`，含 `mods/`（实装 fireflymc-*.jar）、`logs/latest.log`、`crash-reports/`、`saves/`、`config/`、`music-cache/`。排查整合包崩溃/日志时直接读取该目录；其中 mod 随时增删禁用，以 `mods/` 当前实际内容为准，勿依赖历史结论。
 
 ## 常用命令（Gradle，仓库根目录执行）
