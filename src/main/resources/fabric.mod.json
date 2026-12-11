@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "fireflymc",
+  "version": "${mod_version}",
+  "name": "FireflyMC",
+  "description": "FireflyMC server rules, starter kit and item cleanup",
+  "license": "All Rights Reserved",
+  "icon": "icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["firefly520.fireflymc.FireflyMCMod"],
+    "client": ["firefly520.fireflymc.client.FireflyMCClient"]
+  },
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": ">=${fabric_api_version}"
+  }
+}

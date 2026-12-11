@@ -1,8 +1,0 @@
-{
-  "name": "第一章 · 微光有回应",
-  "description": "顺着旧记录来到低地中继站，和流萤一起修通外线。",
-  "icon": "minecraft:copper_bulb",
-  "sortnum": 2,
-  "advancement": "fireflymc:story/chapter1_s1",
-  "secret": true
-}

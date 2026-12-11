@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "fireflymc_test",
+  "version": "1",
+  "name": "FireflyMC integration tests",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": ["firefly520.fireflymc.ItemCleanupGameTest"],
+    "fabric-client-gametest": ["firefly520.fireflymc.client.FireflyMCClientGameTest"]
+  },
+  "depends": {
+    "fireflymc": "*"
+  }
+}

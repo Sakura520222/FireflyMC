@@ -1,5 +1,7 @@
 # FireflyMC 第三方组件声明 / Third-party Notices
 
+Fabric 迁移分支保留以下历史声明和许可证。当前 Fabric JAR 未嵌入 JLayer 或 jsoup。
+
 ## JLayer 1.0.1 (javazoom:jlayer)
 
 - 用途：点歌系统 MP3 音频解码（以 jarJar 嵌套 jar 原样分发，未修改、未 shade、未 relocate）

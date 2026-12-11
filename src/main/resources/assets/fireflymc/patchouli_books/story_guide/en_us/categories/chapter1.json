@@ -1,8 +1,0 @@
-{
-  "name": "Chapter 1: An Echo Answered",
-  "description": "Follow the old bearing to the Lowland Relay Station and repair the line with Firefly.",
-  "icon": "minecraft:copper_bulb",
-  "sortnum": 2,
-  "advancement": "fireflymc:story/chapter1_s1",
-  "secret": true
-}
