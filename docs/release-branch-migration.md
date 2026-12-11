@@ -4,13 +4,13 @@
 
 | 正式分支 | Java | 平台 | Release tag | 发布资产 | GitHub Latest |
 | --- | --- | --- | --- | --- | --- |
-| `1.21.1-neoforge` | 21 | Minecraft 1.21.1 / NeoForge | `v{版本}` | `FireflyMC-{版本}.jar` | 新建稳定 Release 时设为 Latest |
+| `1.21.1-neoforge` | 21 | Minecraft 1.21.1 / NeoForge | `v{版本}` | `FireflyMC-{版本}.jar` | 新建稳定版时设为 Latest。SemVer 预发布版本使用 `--prerelease --latest=false` |
 | `26.3-fabric` | 25 | Minecraft 26.3 / Fabric | `26.3-fabric-v{版本}` | `FireflyMC-26.3-fabric-{版本}.jar` | 预览，`--latest=false` |
 | `26.4-fabric` | 25 | Minecraft 26.4 / Fabric | `26.4-fabric-v{版本}` | `FireflyMC-26.4-fabric-{版本}.jar` | 预览，`--latest=false` |
 | `26.3-paper` | 25 | Minecraft 26.3 / Paper Stable API | `26.3-paper-v{版本}` | `FireflyMC-26.3-paper-{版本}.jar` | 预览，`--latest=false` |
 | `26.4-paper` | 25 | Minecraft 26.4 / Paper Alpha API | `26.4-paper-v{版本}` | `FireflyMC-26.4-paper-{版本}.jar` | 强制预览，`--latest=false` |
 
-官网 `/api/version` 优先提供已启用的本站上传，模组的 GitHub 回退调用 `/releases/latest`，从 tag 推导整合包版本并挑选 JAR。Android 下载页也消费 `/api/version`。旧 NeoForge 客户端直接调用 GitHub Latest，将 `v` 前缀后的点分数字用于版本比较。以 `v` 起始筛选的消费者只会看到旧命名空间。`v3.0.2` 等已发布 tag 和资产 URL 继续使用原名。新线有稳定版需求时，需要先明确下载渠道和平台选择规则，再改变发布状态。
+官网 `/api/version` 优先提供已启用的本站上传，模组的 GitHub 回退调用 `/releases/latest`，从 tag 推导整合包版本并挑选 JAR。Android 下载页也消费 `/api/version`。NeoForge 客户端直接调用 GitHub Latest，使用数字版本比较稳定更新，预发布客户端也能识别同版本号的稳定版。NeoForge 的稳定版和预发布版都用 `v` 前缀，筛选稳定版时需用 Latest 或检查发布状态。旧 tag 和资产 URL 继续使用原名。
 
 ## 旧引用的用途
 
@@ -33,7 +33,9 @@
 2. 用 `git worktree add ../FireflyMC-neoforge 1.21.1-neoforge` 把正式线签出到单独目录。原 `3.1.0` 工作目录仍可直接使用。Fabric 和 Paper 可按同样方式使用各自分支或进入已存在的 Orca 工作树。
 3. 回到原工作时，直接打开原 checkout。完成验证且独立 checkout 处于干净状态后，可以用 `git worktree remove ../FireflyMC-neoforge` 移除这次新建的 checkout，正式分支和旧引用仍可检出。
 
-远端切换需单独批准。启用五线的发布前，确认默认分支已包含新版工作流并切换分支保护和必需检查。旧 `main` 本身携带旧的自动发布工作流，迁移期应暂停向它合并发布类 PR，避免并行更新 NeoForge Release。启用新线后，使用各线 Build 检查，核对默认下载仍指向 NeoForge；必要时可把默认分支及保护规则切回原设置，保留两套引用用于回查。回退已有公开发布需单独决定，避免改写已下载的 tag 或资产。
+切换默认分支前，确认已验证的 `1.21.1-neoforge` 包含新版工作流，核对现有规则和必需检查在新默认分支上的适用情况。旧 `main` 的工作流会在 PR 合并或手动触发后检出 `main`，创建 Release 时显式设为 Latest。迁移期保留旧分支并暂停向其合并 PR，也暂停运行它的发布工作流。默认分支设置与现有 Release 分开核验。
+
+先在五条线上演练构建与资产校验，确认发布作业跳过，再安排 NeoForge Beta 发布。Beta 从 `1.21.1-neoforge` 上已验证的提交构建。发布完成后，对照发布前记录，核验 Beta tag、附件名、附件 SHA-256 和预发布状态，并核对 GitHub Latest、官网 `/api/version` 与稳定资产地址。Beta 通过独立 Release 提供下载。现有专服按完整版本字符串握手，Beta 客户端连接 Beta 专服。
 
 ## 构建与发布
 

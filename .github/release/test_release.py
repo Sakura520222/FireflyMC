@@ -16,16 +16,19 @@ from targets import DESCRIPTORS, TARGETS, release_plan, validate_artifact
 
 
 VERSION = "3.1.0"
+BETA = "3.1.0-Beta.1"
 SHA = "a" * 40
 
 
-def fixture(root, branch, *, descriptor_minecraft=None, bytecode_java=None, foreign_descriptor=None):
+def fixture(root, branch, *, version=VERSION, descriptor_version=None, descriptor_minecraft=None,
+            bytecode_java=None, foreign_descriptor=None):
     minecraft, platform, java = TARGETS[branch]
     descriptor_minecraft = descriptor_minecraft or minecraft
-    props = {"minecraft_version": minecraft, "mod_version": VERSION, "mod_id": "fireflymc"}
-    metadata = {"version": VERSION, "platform": platform, "toolchain": java, "compiler": java, "runnerJava": java,
+    descriptor_version = descriptor_version or version
+    props = {"minecraft_version": minecraft, "mod_version": version, "mod_id": "fireflymc"}
+    metadata = {"version": version, "platform": platform, "toolchain": java, "compiler": java, "runnerJava": java,
                 "properties": props}
-    name = f"fireflymc-{VERSION}.jar" if platform == "neoforge" else f"FireflyMC-{branch}-{VERSION}.jar"
+    name = f"fireflymc-{version}.jar" if platform == "neoforge" else f"FireflyMC-{branch}-{version}.jar"
     metadata["jar"] = f"build/libs/{name}"
     jar = root / metadata["jar"]
     jar.parent.mkdir(parents=True, exist_ok=True)
@@ -35,7 +38,7 @@ def fixture(root, branch, *, descriptor_minecraft=None, bytecode_java=None, fore
             content = f'''modLoader="javafml"
 [[mods]]
 modId="fireflymc"
-version="{VERSION}"
+version="{descriptor_version}"
 [[dependencies.fireflymc]]
 modId="neoforge"
 type="required"
@@ -52,7 +55,7 @@ versionRange="[{descriptor_minecraft}]"
             api = props["fabric_api_version"] = f"0.169.0+{minecraft}"
             metadata["dependencies"] = [["com.mojang", "minecraft", minecraft], ["net.fabricmc", "fabric-loader", loader],
                                         ["net.fabricmc.fabric-api", "fabric-api", api]]
-            content = json.dumps({"id": "fireflymc", "version": VERSION,
+            content = json.dumps({"id": "fireflymc", "version": descriptor_version,
                                   "depends": {"minecraft": descriptor_minecraft, "fabricloader": f">={loader}",
                                               "fabric-api": f">={api}", "java": f">={java}"},
                                   "entrypoints": {"main": ["firefly520.fireflymc.FireflyMCMod"],
@@ -62,7 +65,7 @@ versionRange="[{descriptor_minecraft}]"
             props["paper_branch"] = branch
             props["paper_channel"] = channel
             api = props["paper_api_version"] = metadata["paperApiVersion"] = f"{minecraft}.build.61-{channel.lower()}"
-            content = f"version: '{VERSION}'\napi-version: '{descriptor_minecraft}'\nmain: firefly520.fireflymc.FireflyMCMod\n"
+            content = f"version: '{descriptor_version}'\napi-version: '{descriptor_minecraft}'\nmain: firefly520.fireflymc.FireflyMCMod\n"
             archive.writestr("META-INF/MANIFEST.MF", f"Minecraft-Version: {minecraft}\nPaper-API-Version: {api}\nPaper-Channel: {channel}\n")
         archive.writestr(DESCRIPTORS[platform], content)
         if foreign_descriptor:
@@ -106,9 +109,30 @@ class ReleasePolicyTest(unittest.TestCase):
         metadata["properties"]["paper_channel"] = "STABLE"
         with self.assertRaisesRegex(ValueError, "channel mismatch"):
             validate_artifact("26.4-paper", metadata, self.root)
-        for version in ("v3.1.0", "3.1.0\nlatest=true", "3.1.0-alpha"):
+        for version in ("v3.1.0", "3.1.0\nlatest=true", "3.1.0-beta\n", "03.1.0", "3.01.0-Beta.1",
+                        "3.1.0-Beta.01", "3.1.0-Beta..1", "3.1.0-", "3.1.0-beta/1", "3.1.0+build",
+                        "3.1.0-Beta.1+build"):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Invalid release version"):
                 release_plan("1.21.1-neoforge", version)
+
+    def test_neoforge_prerelease_preserves_case_and_requires_matching_descriptor(self):
+        branch = "1.21.1-neoforge"
+        plan, jar = validate_artifact(branch, fixture(self.root, branch, version=BETA), self.root)
+        self.assertEqual(plan, {"tag": "v3.1.0-Beta.1", "asset": "FireflyMC-3.1.0-Beta.1.jar", "preview": True})
+        self.assertEqual(jar.name, "fireflymc-3.1.0-Beta.1.jar")
+        for version in ("3.1.0-alpha", "3.1.0-0.3.z.01rc", "3.1.0-x-y.--"):
+            with self.subTest(version=version):
+                self.assertTrue(release_plan(branch, version)["preview"])
+        with self.assertRaisesRegex(ValueError, "descriptor version"):
+            validate_artifact(branch, fixture(self.root, branch, version=BETA, descriptor_version=VERSION), self.root)
+
+    def test_fabric_and_paper_keep_legacy_preview_version_policy(self):
+        version = "03.1.0-beta.01"
+        for branch in TARGETS.keys() - {"1.21.1-neoforge"}:
+            with self.subTest(branch=branch):
+                self.assertEqual(release_plan(branch, version), {
+                    "tag": f"{branch}-v{version}", "asset": f"FireflyMC-{branch}-{version}.jar", "preview": True,
+                })
 
     def test_reject_wrong_descriptor_or_bytecode_for_every_platform(self):
         for branch in TARGETS:
@@ -121,15 +145,16 @@ class ReleasePolicyTest(unittest.TestCase):
                         validate_artifact(branch, fixture(self.root, branch, **changes), self.root)
 
     def test_new_release_sets_target_and_keeps_previews_out_of_latest(self):
-        for branch in TARGETS:
-            with self.subTest(branch=branch):
-                plan = release_plan(branch, VERSION)
+        cases = [(branch, VERSION) for branch in TARGETS] + [("1.21.1-neoforge", BETA)]
+        for branch, version in cases:
+            with self.subTest(branch=branch, version=version):
+                plan = release_plan(branch, version)
                 asset = self.root / plan["asset"]
                 asset.write_bytes(b"validated jar")
                 with patch.object(publish, "gh", return_value=None) as gh, patch.object(
                     publish.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stdout=""),
                 ):
-                    publish.publish("owner/repo", branch, VERSION, SHA, self.root, None)
+                    publish.publish("owner/repo", branch, version, SHA, self.root, None)
                 command = gh.call_args.args
                 self.assertEqual(command[:4], ("release", "create", plan["tag"], str(asset)))
                 self.assertEqual(command[4:6], ("--target", SHA))
@@ -138,16 +163,19 @@ class ReleasePolicyTest(unittest.TestCase):
                 self.assertEqual("--prerelease" in command, plan["preview"])
 
     def test_existing_preview_preserves_its_channel_and_other_assets(self):
-        plan = release_plan("26.4-paper", VERSION)
-        (self.root / plan["asset"]).write_bytes(b"validated jar")
-        existing = json.dumps({"isDraft": False, "body": "### 新增功能\n\n- feat: existing", "assets": [
-            {"name": plan["asset"]}, {"name": "checksums.txt"},
-        ]})
-        with patch.object(publish, "gh", side_effect=[existing, "", "", ""]) as gh:
-            publish.publish("owner/repo", "26.4-paper", VERSION, SHA, self.root, None)
-        self.assertEqual([call.args[1] for call in gh.call_args_list], ["view", "download", "upload", "edit"])
-        self.assertIn("--clobber", gh.call_args_list[2].args)
-        self.assertEqual(gh.call_args.args[-2:], ("--prerelease", "--latest=false"))
+        for branch, version in (("26.4-paper", VERSION), ("1.21.1-neoforge", BETA)):
+            with self.subTest(branch=branch):
+                plan = release_plan(branch, version)
+                (self.root / plan["asset"]).write_bytes(b"validated jar")
+                existing = json.dumps({"isDraft": False, "body": "### 新增功能\n\n- feat: existing", "assets": [
+                    {"name": plan["asset"]}, {"name": "checksums.txt"},
+                ]})
+                with patch.object(publish, "gh", side_effect=[existing, "", "", ""]) as gh:
+                    publish.publish("owner/repo", branch, version, SHA, self.root, None)
+                self.assertEqual([call.args[1] for call in gh.call_args_list], ["view", "download", "upload", "edit"])
+                self.assertTrue(all(call.args[2] == plan["tag"] for call in gh.call_args_list))
+                self.assertIn("--clobber", gh.call_args_list[2].args)
+                self.assertEqual(gh.call_args.args[-2:], ("--prerelease", "--latest=false"))
 
     def test_legacy_release_rejects_a_second_jar(self):
         (self.root / "FireflyMC-3.1.0.jar").write_bytes(b"validated jar")

@@ -22,6 +22,10 @@ DESCRIPTORS = {
     "fabric": "fabric.mod.json",
     "paper": "plugin.yml",
 }
+SEMVER_CORE = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+SEMVER_PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+# Exclude +build metadata so the planned asset name uses only GitHub-safe characters.
+NEOFORGE_PRERELEASE = re.compile(rf"{SEMVER_CORE}-{SEMVER_PRERELEASE_ID}(?:\.{SEMVER_PRERELEASE_ID})*")
 
 
 def require(condition, message):
@@ -36,14 +40,18 @@ def target(branch):
 
 def release_plan(branch, version):
     _, platform, _ = target(branch)
-    stable = re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", version, re.ASCII)
-    preview_version = re.fullmatch(r"\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*", version, re.ASCII)
-    require(stable or (platform != "neoforge" and preview_version), f"Invalid release version: {version!r}")
-    namespace = "" if platform == "neoforge" else f"{branch}-"
+    neoforge = platform == "neoforge"
+    stable = re.fullmatch(SEMVER_CORE, version) is not None
+    if neoforge:
+        preview_version = NEOFORGE_PRERELEASE.fullmatch(version)
+    else:
+        preview_version = re.fullmatch(r"\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*", version, re.ASCII)
+    require(stable or preview_version, f"Invalid release version: {version!r}")
+    namespace = "" if neoforge else f"{branch}-"
     return {
         "tag": f"{namespace}v{version}",
         "asset": f"FireflyMC-{namespace}{version}.jar",
-        "preview": platform != "neoforge",
+        "preview": not neoforge or not stable,
     }
 
 

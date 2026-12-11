@@ -384,6 +384,16 @@ sourceSets.main.resources.srcDir generateModMetadata
 // To avoid having to run "generateModMetadata" manually, make it run on every project reload
 neoForge.ideSyncTask generateModMetadata
 
+// Use the same Gradle version for the descriptor, archive and runtime handshake.
+def generateModVersion = tasks.register('generateModVersion', Copy) {
+    inputs.property('mod_version', mod_version)
+    from('src/main/version')
+    expand(mod_version: mod_version)
+    into(layout.buildDirectory.dir('generated/sources/modVersion'))
+}
+sourceSets.main.java.srcDir generateModVersion
+neoForge.ideSyncTask generateModVersion
+
 // Jar manifest configuration
 tasks.named('jar', Jar).configure {
     manifest {

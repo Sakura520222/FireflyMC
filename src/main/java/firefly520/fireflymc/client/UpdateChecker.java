@@ -2,8 +2,10 @@ package firefly520.fireflymc.client;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.math.BigInteger;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.util.regex.Pattern;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -18,6 +20,7 @@ import firefly520.fireflymc.FireflyMCMod;
  */
 public class UpdateChecker {
     private static final String GITHUB_API_URL = "https://api.github.com/repos/Sakura520222/FireflyMC/releases/latest";
+    private static final Pattern STABLE_VERSION = Pattern.compile("[0-9]+(?:\\.[0-9]+)*");
     private static volatile boolean checked = false;
 
     /**
@@ -55,7 +58,7 @@ public class UpdateChecker {
 
                 System.out.println("[FireflyMC] Checking for updates: current=" + FireflyMCMod.VERSION + ", latest=" + latestVersion);
 
-                if (isNewerVersion(latestVersion)) {
+                if (isNewerStableVersion(latestVersion, FireflyMCMod.VERSION)) {
                     ClientState.hasUpdateAvailable = true;
                     ClientState.updateVersion = latestVersion;
                     // 优先使用发布页面 URL，用户可查看更新日志
@@ -107,28 +110,24 @@ public class UpdateChecker {
     }
 
     /**
-     * 比较版本号，判断是否有更新
-     * 返回 true 如果 latestVersion 比 currentVersion 新
+     * GitHub Latest 只提供稳定更新。当前版本可以是同一数字版本的预发布。
      */
-    private static boolean isNewerVersion(String latestVersion) {
-        if (latestVersion == null || latestVersion.isEmpty()) return false;
+    static boolean isNewerStableVersion(String latestVersion, String currentVersion) {
+        if (latestVersion == null || !STABLE_VERSION.matcher(latestVersion).matches()) return false;
 
-        try {
-            String[] latestParts = latestVersion.split("\\.");
-            String[] currentParts = FireflyMCMod.VERSION.split("\\.");
+        String[] currentVersionParts = currentVersion.split("-", 2);
+        String currentCore = currentVersionParts[0];
+        if (!STABLE_VERSION.matcher(currentCore).matches()) return false;
 
-            int length = Math.max(latestParts.length, currentParts.length);
-            for (int i = 0; i < length; i++) {
-                int latest = i < latestParts.length ? Integer.parseInt(latestParts[i]) : 0;
-                int current = i < currentParts.length ? Integer.parseInt(currentParts[i]) : 0;
-
-                if (latest > current) return true;
-                if (latest < current) return false;
-            }
-        } catch (NumberFormatException e) {
-            return false;
+        String[] latestParts = latestVersion.split("\\.");
+        String[] currentParts = currentCore.split("\\.");
+        int length = Math.max(latestParts.length, currentParts.length);
+        for (int i = 0; i < length; i++) {
+            BigInteger latest = i < latestParts.length ? new BigInteger(latestParts[i]) : BigInteger.ZERO;
+            BigInteger current = i < currentParts.length ? new BigInteger(currentParts[i]) : BigInteger.ZERO;
+            int comparison = latest.compareTo(current);
+            if (comparison != 0) return comparison > 0;
         }
-
-        return false;
+        return currentVersionParts.length == 2;
     }
 }
