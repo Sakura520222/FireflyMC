@@ -27,7 +27,7 @@ final class RulesScreen extends Screen {
     protected void init() {
         int panelWidth = Math.min(420, width - 24);
         int left = (width - panelWidth) / 2;
-        addRenderableWidget(new StringWidget((width - font.width(title)) / 2, 10, title, font));
+        addRenderableWidget(new StringWidget(left, 10, panelWidth, 20, title, font));
         addRenderableWidget(new FittingMultiLineTextWidget(left, 38, panelWidth, height - 80, rules, font));
         int buttonWidth = Math.min(150, (panelWidth - 8) / 2);
         addRenderableWidget(Button.builder(Component.translatable("fireflymc.rules.website"),
