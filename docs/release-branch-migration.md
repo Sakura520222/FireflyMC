@@ -1,5 +1,7 @@
 # FireflyMC 发布分支迁移
 
+本文保留发布分支首次迁移时的操作记录。当前发布流程集中在默认分支 `main`，见 [统一发布指南](https://github.com/Sakura520222/FireflyMC/blob/main/docs/unified-release.md)。
+
 五条线各自在独立工作树构建与验证。`1.21.1-neoforge` 从本地 `3.1.0` 的 `ab31c9d` 起步。版本和平台依赖以各线 Gradle 配置为准，构建任务会另行检查编译器和成品 JAR。
 
 | 正式分支 | Java | 平台 | Release tag | 发布资产 | GitHub Latest |
@@ -36,23 +38,3 @@
 切换默认分支前，确认已验证的 `1.21.1-neoforge` 包含新版工作流，核对现有规则和必需检查在新默认分支上的适用情况。旧 `main` 的工作流会在 PR 合并或手动触发后检出 `main`，创建 Release 时显式设为 Latest。迁移期保留旧分支并暂停向其合并 PR，也暂停运行它的发布工作流。默认分支设置与现有 Release 分开核验。
 
 先在五条线上演练构建与资产校验，确认发布作业跳过，再安排 NeoForge Beta 发布。Beta 从 `1.21.1-neoforge` 上已验证的提交构建。发布完成后，对照发布前记录，核验 Beta tag、附件名、附件 SHA-256 和预发布状态，并核对 GitHub Latest、官网 `/api/version` 与稳定资产地址。Beta 通过独立 Release 提供下载。现有专服按完整版本字符串握手，Beta 客户端连接 Beta 专服。
-
-## 构建与发布
-
-本地在对应 Java 环境运行以下命令。Windows PowerShell 可使用 `./gradlew.bat` 和 `python`。
-
-```bash
-./gradlew -I .github/release/gradle-metadata.init.gradle clean build fireflyReleaseMetadata --no-configuration-cache --no-daemon
-python3 .github/release/targets.py 1.21.1-neoforge --stage build/firefly-release/staged
-python3 -B -m unittest discover -s .github/release -p 'test_*.py'
-```
-
-本地也可用校验输出的版本与 `git rev-parse HEAD` 获取的完整提交 SHA，运行 `python3 .github/release/targets.py 1.21.1-neoforge --plan build/firefly-release/staged <版本> <SHA>` 检查该 JAR 的发布计划。
-
-Build 对 PR 检查目标分支，对 push 检查推送的正式分支。合并到正式分支的 PR 会自动发布对应的合并提交。手动触发使用选定正式分支的 SHA，默认 `publish=false`，只执行构建、JAR 校验和只读发布计划。计划列出版本、完整提交 SHA、tag、附件名、SHA-256、预发布状态和 Latest 设置。发布同一提交时，确认分支仍指向计划中的 SHA，再显式选择 `publish=true`。
-
-构建校验使用 `build/libs/` 中 Gradle 配置的成品名和实际 JAR 元数据。校验通过后按公开附件名暂存同一份 JAR，保留版本大小写，例如 `fireflymc-1.21.1-neoforge-3.1.0-Beta.1.jar`。用发布计划中的 SHA-256 核验同一次 CI 构建的下载，Windows 本地构建的 SHA-256 可能不同。
-
-首次创建 Release 以构建 SHA 为 tag 目标，版本不变时在原 tag 更新说明和同名 JAR。若已有不同名称的 JAR，工作流会拒绝上传，以保护历史附件和既有下载地址。
-
-参考 [GitHub Actions 事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#running-your-pull_request_target-workflow-when-a-pull-request-merges)、[发布队列](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency#example-queueing-multiple-pending-runs)、[`gh release create`](https://cli.github.com/manual/gh_release_create)、[`gh release edit`](https://cli.github.com/manual/gh_release_edit)、[Latest Release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。
