@@ -1,8 +1,6 @@
 pluginManagement {
     repositories {
-        mavenCentral()
         gradlePluginPortal()
-        maven { url = 'https://maven.neoforged.net/' }
     }
 }
 
@@ -11,10 +9,17 @@ plugins {
 }
 
 dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
     repositories {
-        maven { url "https://maven.neoforged.net/releases" }
         mavenCentral()
+        maven {
+            name = 'PaperMC'
+            url = uri('https://repo.papermc.io/repository/maven-public/')
+            content {
+                includeGroup('io.papermc.paper')
+                includeGroup('com.mojang')
+                includeGroup('net.md-5')
+            }
+        }
     }
 }
 

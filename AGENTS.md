@@ -1,5 +1,9 @@
 # FireflyMC 开发指南
 
+## Paper 分支
+
+根 Gradle Wrapper `clean build` 和 `test` 使用 Java 25，仅编译 `paper/src/`。入口为 `FireflyPaperPlugin`，以 `gradle.properties` 固定各分支的 Minecraft 和 Paper API 版本。下文的 Java 21、运行及打包说明适用于原 NeoForge 模组，源码保留在 `src/` 以供移植参考。Paper 用户手册见 [docs/paper.md](docs/paper.md)。
+
 本文件是本仓库 AI 代理（Claude Code / Codex 等）共享的唯一指南正文：CLAUDE.md 仅通过 `@AGENTS.md` 导入本文件。所有改动直接改这里，不要在 CLAUDE.md 里重复内容。
 
 ## 项目概览

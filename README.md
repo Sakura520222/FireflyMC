@@ -1,5 +1,7 @@
 # FireflyMC
 
+本分支构建独立的 **Paper 插件**。安装、命令、权限和客户端兼容性见 [FireflyMC Paper](docs/paper.md)。下方介绍来自移植基线的 NeoForge 模组。
+
 FireflyMC 是一个面向 FireflyMC 服务器生态的 Minecraft 模组，基于 **Minecraft 1.21.1** 与 **NeoForge 21.1.264** 开发。
 
 当前版本：`3.1.0`  

@@ -1,0 +1,41 @@
+name: FireflyMC
+main: firefly520.fireflymc.paper.FireflyPaperPlugin
+version: '${version}'
+api-version: '${minecraftVersion}'
+description: '${description}'
+website: https://mc.firefly520.top
+commands:
+  fireflymc:
+    description: FireflyMC 服务器功能
+    usage: /fireflymc help
+permissions:
+  fireflymc.status:
+    description: 查看服务器状态及当前配置
+    default: op
+  fireflymc.reload:
+    description: 重载 FireflyMC 配置
+    default: op
+  fireflymc.kit:
+    description: 领取新手福利包
+    default: true
+  fireflymc.playtime:
+    description: 查看自己的在线时长
+    default: true
+  fireflymc.playtime.others:
+    description: 查看其他玩家的在线时长
+    default: op
+  fireflymc.cleanup:
+    description: 手动清理符合筛选条件的掉落物
+    default: op
+  fireflymc.bosses:
+    description: 查看自己的首领击杀记录
+    default: true
+  fireflymc.bosses.others:
+    description: 查看其他玩家的首领击杀记录
+    default: op
+  fireflymc.rules:
+    description: 查看服务器规则
+    default: true
+  fireflymc.story:
+    description: 打开原版客户端剧情导览书
+    default: true

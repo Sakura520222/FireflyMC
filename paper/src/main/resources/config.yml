@@ -1,0 +1,33 @@
+starter-kit:
+  enabled: true
+  give-on-join: true
+  # 每项为原版物品 ID 和数量。总数量可以超过一格的堆叠上限。
+  items:
+    minecraft:stone_sword: 1
+    minecraft:stone_pickaxe: 1
+    minecraft:stone_axe: 1
+    minecraft:stone_shovel: 1
+    minecraft:bread: 32
+    minecraft:torch: 64
+    minecraft:oak_planks: 64
+    minecraft:red_bed: 1
+    minecraft:chest: 1
+
+cleanup:
+  enabled: true
+  interval-seconds: 300
+  warning-seconds: 60
+  countdown-seconds: 10
+  minimum-age-seconds: 60
+
+bosses:
+  # 仅记录由玩家完成、Paper API 能归因的最后一击。
+  tracked:
+    - minecraft:ender_dragon
+    - minecraft:wither
+    - minecraft:warden
+
+rules:
+  - 尊重其他玩家，禁止刷屏、骚扰和作弊。
+  - 未经同意，请勿破坏、占用他人的建筑或物资。
+  - 遇到问题时请联系服务器管理员。
