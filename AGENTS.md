@@ -36,7 +36,7 @@
 ### CI 与发布（GitHub Actions）
 
 - [build.yml](.github/workflows/build.yml)：push / PR 自动 `./gradlew build`。
-- [release-on-pr-merge.yml](.github/workflows/release-on-pr-merge.yml)：**PR 合并到 main 即自动发布**——按 `mod_version` 创建/更新 `v{版本}` Release，把提交按 Conventional Commits 前缀（feat/fix/docs/refactor/perf/test/build/ci/chore/i18n，也识别中文前缀"新增/修复/重构/优化"等）归类生成发布说明，构建并上传 `FireflyMC-{版本}.jar`。
+- [release-on-pr-merge.yml](.github/workflows/release-on-pr-merge.yml) 从正式线的 PR 合并提交或手动触发时选定的提交构建。手动触发默认执行只读计划，显式选择 `publish=true` 才发布。`1.21.1-neoforge` 使用 `v{mod_version}`，Fabric 和 Paper 使用 `{branch}-v{mod_version}` 并发布为预览版。工作流校验 `build/libs/` 中的 Gradle 成品，再按 `fireflymc-{branch}-{mod_version}.jar` 暂存和上传，版本保留原有大小写。历史稳定版附件保留原名。
 - 由此约束：提交信息与 PR 标题遵循 Conventional Commits（如 `feat(music): ...`），否则归入"其他变更"；发新版本前先提升 `mod_version`（版本不变时，后续 PR 并入同一 Release 的既有描述并重建附件）。PR 保持聚焦：说明行为变化、关联 issue、列出验证命令与结果，UI 改动附截图。
 
 ## 代码结构与架构
