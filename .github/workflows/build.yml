@@ -5,19 +5,6 @@ on:
     branches: [1.21.1-neoforge, 26.3-fabric, 26.4-fabric, 26.3-paper, 26.4-paper]
   pull_request:
     branches: [1.21.1-neoforge, 26.3-fabric, 26.4-fabric, 26.3-paper, 26.4-paper]
-  workflow_call:
-    inputs:
-      branch:
-        type: string
-        required: true
-      revision:
-        type: string
-        required: true
-    outputs:
-      sha:
-        value: ${{ jobs.build.outputs.sha }}
-      version:
-        value: ${{ jobs.build.outputs.version }}
 
 permissions:
   contents: read
@@ -26,56 +13,30 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      TARGET_BRANCH: ${{ inputs.branch || github.base_ref || github.ref_name }}
-      RELEASE_REVISION: ${{ inputs.revision }}
-    outputs:
-      sha: ${{ steps.source.outputs.sha }}
-      version: ${{ steps.package.outputs.version }}
+      TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
     steps:
       - name: Checkout event revision
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.revision || github.sha }}
-          fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate target and revision
-        id: source
-        shell: bash
-        run: |
-          python3 .github/release/targets.py "$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
-          sha=$(git rev-parse HEAD)
-          if [[ -n "$RELEASE_REVISION" ]]; then
-            [[ "$RELEASE_REVISION" == "$sha" ]]
-            git merge-base --is-ancestor "$sha" "refs/remotes/origin/$TARGET_BRANCH"
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Validate target
+        id: target
+        run: python3 .github/release/targets.py "$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
 
       - name: Setup target JDK
         uses: actions/setup-java@v4
         with:
-          java-version: ${{ steps.source.outputs.java }}
+          java-version: ${{ steps.target.outputs.java }}
           distribution: temurin
 
       - name: Setup Gradle
-        if: inputs.revision == ''
         uses: gradle/actions/setup-gradle@v4
 
       - name: Check release policy
         run: python3 -B -m unittest discover -s .github/release -p 'test_*.py'
 
       - name: Build and validate the distribution JAR
-        id: package
         run: |
           bash ./gradlew -I .github/release/gradle-metadata.init.gradle clean build fireflyReleaseMetadata --no-configuration-cache --no-daemon
-          python3 .github/release/targets.py "$TARGET_BRANCH" --stage "$RUNNER_TEMP/firefly-release" >> "$GITHUB_OUTPUT"
-
-      - name: Store the validated release asset
-        if: inputs.revision != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-jar
-          path: ${{ runner.temp }}/firefly-release/${{ steps.package.outputs.asset }}
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
+          python3 .github/release/targets.py "$TARGET_BRANCH" --stage "$RUNNER_TEMP/firefly-release"
