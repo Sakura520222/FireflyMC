@@ -4,8 +4,10 @@ FireflyMC Paper 是由 NeoForge 3.1.0 的服务端功能移植而来的独立 Pa
 
 | 分支 | Minecraft | Paper 服务端与编译 API | Java | 发布工件 |
 | --- | --- | --- | --- | --- |
-| `26.3-paper` | 26.3 | #273 STABLE · `26.3.build.273-stable` | 25 | `FireflyMC-26.3-paper-{mod_version}.jar` |
-| `26.4-paper` | 26.4 | #61 ALPHA · `26.4.build.61-alpha` | 25 | `FireflyMC-26.4-paper-{mod_version}.jar` |
+| `26.3-paper` | 26.3 | #273 STABLE · `26.3.build.273-stable` | 25 | `fireflymc-26.3-paper-{mod_version}.jar` |
+| `26.4-paper` | 26.4 | #61 ALPHA · `26.4.build.61-alpha` | 25 | `fireflymc-26.4-paper-{mod_version}.jar` |
+
+表中的文件名用于 GitHub Releases。两个 Paper 分支使用 `{branch}-v{mod_version}` tag，均作为预览版发布。
 
 26.4 是预览线，请使用独立测试世界。该线的插件描述、启动日志及 JAR Manifest 均带有 ALPHA 标识。平台构建数据见 Fill API。[26.3 #273](https://fill.papermc.io/v3/projects/paper/versions/26.3/builds/273) · [26.4 #61](https://fill.papermc.io/v3/projects/paper/versions/26.4/builds/61)
 
@@ -15,7 +17,7 @@ FireflyMC Paper 是由 NeoForge 3.1.0 的服务端功能移植而来的独立 Pa
 2. 启动后检查 `plugins/FireflyMC/config.yml`。编辑该文件后用 `/fireflymc reload` 应用。
 3. 使用与服务端 Minecraft 版本匹配的客户端连接。首次验收使用新世界，保留现有 NeoForge 世界里的模组内容及玩家数据。[Paper 世界迁移文档](https://docs.papermc.io/paper/migration/)
 
-根 Gradle Wrapper 编译 `paper/src/`。在 Java 25 环境运行以下命令，JAR 位于 `build/libs/`。
+根 Gradle Wrapper 编译 `paper/src/`。在 Java 25 环境运行以下命令，本地 JAR 位于 `build/libs/FireflyMC-{branch}-{mod_version}.jar`。
 
 ```powershell
 .\gradlew.bat clean build
