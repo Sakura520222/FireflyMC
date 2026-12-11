@@ -47,6 +47,10 @@ python3 .github/release/targets.py 1.21.1-neoforge --stage build/firefly-release
 python3 -B -m unittest discover -s .github/release -p 'test_*.py'
 ```
 
-Build 对 PR 检查目标分支，对 push 检查推送的正式分支。发布从已经合并进目标分支的 SHA 构建，手动触发使用选定正式分支的 SHA。发布作业接收同次构建校验过的单个 JAR。首次创建 Release 以该 SHA 为 tag 目标，版本不变时在原 tag 更新说明和同名 JAR。
+本地也可用校验输出的版本与 `git rev-parse HEAD` 获取的完整提交 SHA，运行 `python3 .github/release/targets.py 1.21.1-neoforge --plan build/firefly-release/staged <版本> <SHA>` 检查该 JAR 的发布计划。
+
+Build 对 PR 检查目标分支，对 push 检查推送的正式分支。合并到正式分支的 PR 会自动发布对应的合并提交。手动触发使用选定正式分支的 SHA，默认 `publish=false`，只执行构建、JAR 校验和只读发布计划。计划列出版本、完整提交 SHA、tag、附件名、SHA-256、预发布状态和 Latest 设置。发布同一提交时，确认分支仍指向计划中的 SHA，再显式选择 `publish=true`。
+
+发布作业接收该次 CI 构建校验过的单个 JAR。用该 JAR 的 SHA-256 核验下载，Windows 本地构建的 SHA-256 可能不同。首次创建 Release 以构建 SHA 为 tag 目标，版本不变时在原 tag 更新说明和同名 JAR。
 
 参考 [GitHub Actions 事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#running-your-pull_request_target-workflow-when-a-pull-request-merges)、[发布队列](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency#example-queueing-multiple-pending-runs)、[`gh release create`](https://cli.github.com/manual/gh_release_create)、[`gh release edit`](https://cli.github.com/manual/gh_release_edit)、[Latest Release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。

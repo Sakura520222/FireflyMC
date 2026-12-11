@@ -253,21 +253,23 @@ class ReleasePolicyTest(unittest.TestCase):
             send.assert_called_once_with("owner/repo", branch, VERSION, SHA, self.root, None)
 
     def test_dry_run_reports_downloaded_jar_without_running_commands(self):
-        for branch in ("1.21.1-neoforge", "26.4-fabric", "26.4-paper"):
-            with self.subTest(branch=branch):
-                plan, built = validate_artifact(branch, fixture(self.root, branch), self.root)
+        cases = (("1.21.1-neoforge", VERSION), ("1.21.1-neoforge", BETA),
+                 ("26.4-fabric", VERSION), ("26.4-paper", VERSION))
+        for branch, version in cases:
+            with self.subTest(branch=branch, version=version):
+                plan, built = validate_artifact(branch, fixture(self.root, branch, version=version), self.root)
                 asset = self.root / plan["asset"]
                 content = built.read_bytes()
                 asset.write_bytes(content)
                 stdout = io.StringIO()
-                argv = ["targets.py", branch, "--plan", str(self.root), VERSION, SHA]
+                argv = ["targets.py", branch, "--plan", str(self.root), version, SHA]
                 with patch.object(sys, "argv", argv), redirect_stdout(stdout), patch.object(
                     subprocess, "run", side_effect=AssertionError("dry run invoked a command")
                 ):
                     targets.main()
                 output = stdout.getvalue()
                 self.assertIn(f"Branch: `{branch}`", output)
-                self.assertIn(f"Version: `{VERSION}`", output)
+                self.assertIn(f"Version: `{version}`", output)
                 self.assertIn(f"Commit: `{SHA}`", output)
                 self.assertIn(f"SHA-256: `{hashlib.sha256(content).hexdigest()}`", output)
                 self.assertIn(f"Proposed tag: `{plan['tag']}`", output)
