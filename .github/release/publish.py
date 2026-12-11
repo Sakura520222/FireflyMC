@@ -7,7 +7,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from targets import release_plan, require
+from targets import require, resolve_release
 
 
 HEADINGS = {
@@ -91,11 +91,8 @@ def pr_commits(repo, pr, checkout):
 
 
 def publish(repo, branch, version, checkout, staging, pr):
-    plan = release_plan(branch, version)
-    tag, filename = plan["tag"], plan["asset"]
-    require(re.fullmatch(r"[0-9a-f]{40}", checkout), "Expected full commit SHA for Release target")
-    asset = staging / filename
-    require(asset.is_file() and asset.stat().st_size > 0, f"Missing built asset {asset}")
+    plan, asset = resolve_release(branch, version, checkout, staging)
+    tag, filename = plan["tag"], asset.name
     existing_json = gh("release", "view", tag, "--repo", repo, "--json", "body,isDraft,targetCommitish,assets", allow_missing=True)
     existing = json.loads(existing_json) if existing_json is not None else None
     draft = existing is not None and existing["isDraft"]
@@ -151,13 +148,19 @@ def publish(repo, branch, version, checkout, staging, pr):
 def main():
     env = os.environ
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    pr = event["pull_request"] if env["GITHUB_EVENT_NAME"] == "pull_request_target" else None
-    if pr:
-        require(pr["merged"] and pr["base"]["ref"] == env["TARGET_BRANCH"] and pr["merge_commit_sha"] == env["BUILD_SHA"],
+    pr = None
+    if env["GITHUB_EVENT_NAME"] == "pull_request_target":
+        pr = event["pull_request"]
+        require(pr["merged"] is True and pr["base"]["ref"] == env["TARGET_BRANCH"] and pr["merge_commit_sha"] == env["BUILD_SHA"],
                 "Release requires the merge commit of a PR into the target branch")
     else:
         require(env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env["GITHUB_REF"] == f"refs/heads/{env['TARGET_BRANCH']}",
                 "Manual releases require a target branch ref")
+        # GitHub converts boolean inputs to strings in the raw dispatch event.
+        inputs = event.get("inputs")
+        require(isinstance(inputs, dict) and inputs.get("publish") == "true",
+                "Manual releases require explicit publish=true")
+        require(env["GITHUB_SHA"] == env["BUILD_SHA"], "Manual release requires the dispatch commit")
     tag, filename, updated, notes = publish(env["GITHUB_REPOSITORY"], env["TARGET_BRANCH"], env["BUILD_VERSION"],
                                             env["BUILD_SHA"], Path(env["STAGING"]), pr)
     with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:

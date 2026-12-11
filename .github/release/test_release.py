@@ -1,12 +1,17 @@
+import hashlib
+import io
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
 import publish
+import targets
 from targets import DESCRIPTORS, TARGETS, release_plan, validate_artifact
 
 
@@ -189,6 +194,59 @@ class ReleasePolicyTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "branch ref"):
                     publish.main()
             send.assert_not_called()
+
+    def test_manual_publish_requires_explicit_approval_for_dispatch_commit(self):
+        event_path = self.root / "event.json"
+        branch = "26.4-paper"
+        env = {
+            "GITHUB_EVENT_PATH": str(event_path), "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "TARGET_BRANCH": branch, "GITHUB_REF": f"refs/heads/{branch}", "GITHUB_SHA": SHA,
+            "BUILD_SHA": SHA, "BUILD_VERSION": VERSION, "GITHUB_REPOSITORY": "owner/repo",
+            "STAGING": str(self.root), "GITHUB_OUTPUT": str(self.root / "output"),
+            "GITHUB_STEP_SUMMARY": str(self.root / "summary"), "GITHUB_SERVER_URL": "https://github.com",
+        }
+        with patch.dict(publish.os.environ, env), patch.object(publish, "publish") as send:
+            for event in ({}, {"inputs": None}, {"inputs": {}}, *(
+                {"inputs": {"publish": value}} for value in ("false", "", "TRUE", "1", True, False, 1)
+            )):
+                with self.subTest(event=event):
+                    event_path.write_text(json.dumps(event), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "explicit publish=true"):
+                        publish.main()
+            event_path.write_text(json.dumps({"inputs": {"publish": "true"}}), encoding="utf-8")
+            with patch.dict(publish.os.environ, {"GITHUB_SHA": "b" * 40}):
+                with self.assertRaisesRegex(ValueError, "dispatch commit"):
+                    publish.main()
+            send.assert_not_called()
+
+            plan = release_plan(branch, VERSION)
+            send.return_value = plan["tag"], plan["asset"], False, "notes"
+            publish.main()
+            send.assert_called_once_with("owner/repo", branch, VERSION, SHA, self.root, None)
+
+    def test_dry_run_reports_downloaded_jar_without_running_commands(self):
+        for branch in ("1.21.1-neoforge", "26.4-fabric", "26.4-paper"):
+            with self.subTest(branch=branch):
+                plan, built = validate_artifact(branch, fixture(self.root, branch), self.root)
+                asset = self.root / plan["asset"]
+                content = built.read_bytes()
+                asset.write_bytes(content)
+                stdout = io.StringIO()
+                argv = ["targets.py", branch, "--plan", str(self.root), VERSION, SHA]
+                with patch.object(sys, "argv", argv), redirect_stdout(stdout), patch.object(
+                    subprocess, "run", side_effect=AssertionError("dry run invoked a command")
+                ):
+                    targets.main()
+                output = stdout.getvalue()
+                self.assertIn(f"Branch: `{branch}`", output)
+                self.assertIn(f"Version: `{VERSION}`", output)
+                self.assertIn(f"Commit: `{SHA}`", output)
+                self.assertIn(f"SHA-256: `{hashlib.sha256(content).hexdigest()}`", output)
+                self.assertIn(f"Proposed tag: `{plan['tag']}`", output)
+                self.assertIn(f"Proposed asset: `{asset.name}`", output)
+                self.assertIn("Preview: true" if plan["preview"] else "Preview: false", output)
+                self.assertIn("Latest: false" if plan["preview"] else "Latest: true on creation", output)
+                self.assertEqual(asset.read_bytes(), content)
 
     def test_notes_keep_order_pr_metadata_and_existing_entries_on_retry(self):
         previous = "## 🎉 Release v3.1.0 - 2026-12-01\n\n### 新增功能\n\n- feat: previous (PR #1)\n\n---\n"
