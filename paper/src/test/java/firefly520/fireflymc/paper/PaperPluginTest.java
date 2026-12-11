@@ -130,20 +130,22 @@ class PaperPluginTest {
 
     @Test
     void cleanupRemovesOnlyOldOrdinaryDrops() {
-        var old = drop(true);
+        var old = drop(true, false);
         var recent = world.dropItem(world.getSpawnLocation(), ItemStack.of(Material.STONE));
-        var named = drop(true);
+        var named = drop(true, false);
         named.customName(Component.text("保留"));
-        var permanent = drop(false);
+        var permanent = drop(false, false);
+        var invulnerable = drop(true, true);
         assertReply(server.executeConsole("fireflymc", "cleanup"), "掉落物清理完成，移除 1 个实体。");
         assertFalse(old.isValid());
         assertTrue(recent.isValid());
         assertTrue(named.isValid());
         assertTrue(permanent.isValid());
+        assertTrue(invulnerable.isValid());
     }
 
-    private ItemMock drop(boolean ages) {
-        // The harness does not implement Paper's item aging flags.
+    private ItemMock drop(boolean ages, boolean invulnerable) {
+        // Supply the Paper entity flags used by the cleanup filter.
         var item = new ItemMock(server, UUID.randomUUID(), ItemStack.of(Material.STONE)) {
             @Override
             public boolean willAge() {
@@ -153,6 +155,11 @@ class PaperPluginTest {
             @Override
             public boolean isUnlimitedLifetime() {
                 return false;
+            }
+
+            @Override
+            public boolean isMarkedInvulnerable() {
+                return invulnerable;
             }
         };
         item.setTicksLived(1200);

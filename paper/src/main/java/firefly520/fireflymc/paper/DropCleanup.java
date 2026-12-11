@@ -55,7 +55,7 @@ final class DropCleanup {
         for (var world : plugin.getServer().getWorlds()) {
             for (Item item : world.getEntitiesByClass(Item.class)) {
                 if (item.isValid() && item.getTicksLived() >= settings.minimumAge() * 20
-                    && item.customName() == null && !item.isInvulnerable() && item.willAge() && !item.isUnlimitedLifetime()) {
+                    && item.customName() == null && !item.isMarkedInvulnerable() && item.willAge() && !item.isUnlimitedLifetime()) {
                     item.remove();
                     removed++;
                 }
