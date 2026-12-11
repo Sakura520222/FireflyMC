@@ -81,20 +81,26 @@ class ReleasePolicyTest(unittest.TestCase):
         self.root = Path(temp.name)
 
     def test_five_targets_produce_unique_tag_and_asset_names(self):
-        tags, assets = set(), set()
-        for branch in TARGETS:
-            with self.subTest(branch=branch):
-                plan, jar = validate_artifact(branch, fixture(self.root, branch), self.root)
-                tags.add(plan["tag"])
-                assets.add(plan["asset"])
-                self.assertTrue(jar.is_file())
-                if branch == "1.21.1-neoforge":
-                    self.assertEqual(plan, {"tag": "v3.1.0", "asset": "FireflyMC-3.1.0.jar", "preview": False})
-                else:
-                    self.assertEqual(plan, {"tag": f"{branch}-v3.1.0", "asset": f"FireflyMC-{branch}-3.1.0.jar", "preview": True})
-        self.assertEqual(len(tags), 5)
-        self.assertEqual(len(assets), 5)
-        self.assertEqual({tag for tag in tags if tag.startswith("v")}, {"v3.1.0"})
+        for version in (VERSION, BETA):
+            tags, assets = set(), set()
+            for branch in TARGETS:
+                with self.subTest(branch=branch, version=version):
+                    metadata = fixture(self.root, branch, version=version)
+                    plan, jar = validate_artifact(branch, metadata, self.root)
+                    neoforge = branch == "1.21.1-neoforge"
+                    self.assertEqual(plan, {
+                        "tag": f"v{version}" if neoforge else f"{branch}-v{version}",
+                        "asset": f"fireflymc-{branch}-{version}.jar",
+                        "preview": not neoforge or version == BETA,
+                    })
+                    self.assertTrue(jar.is_file())
+                    self.assertNotEqual(jar.name, plan["asset"])
+                    with self.assertRaisesRegex(ValueError, "production archive"):
+                        validate_artifact(branch, {**metadata, "jar": f"build/libs/{plan['asset']}"}, self.root)
+                    tags.add(plan["tag"])
+                    assets.add(plan["asset"])
+            self.assertEqual(len(tags), 5)
+            self.assertEqual(len(assets), 5)
 
     def test_reject_unsupported_branch_wrong_gradle_metadata_and_invalid_version(self):
         metadata = fixture(self.root, "26.4-paper")
@@ -118,7 +124,7 @@ class ReleasePolicyTest(unittest.TestCase):
     def test_neoforge_prerelease_preserves_case_and_requires_matching_descriptor(self):
         branch = "1.21.1-neoforge"
         plan, jar = validate_artifact(branch, fixture(self.root, branch, version=BETA), self.root)
-        self.assertEqual(plan, {"tag": "v3.1.0-Beta.1", "asset": "FireflyMC-3.1.0-Beta.1.jar", "preview": True})
+        self.assertEqual(plan, {"tag": "v3.1.0-Beta.1", "asset": "fireflymc-1.21.1-neoforge-3.1.0-Beta.1.jar", "preview": True})
         self.assertEqual(jar.name, "fireflymc-3.1.0-Beta.1.jar")
         for version in ("3.1.0-alpha", "3.1.0-0.3.z.01rc", "3.1.0-x-y.--"):
             with self.subTest(version=version):
@@ -131,7 +137,7 @@ class ReleasePolicyTest(unittest.TestCase):
         for branch in TARGETS.keys() - {"1.21.1-neoforge"}:
             with self.subTest(branch=branch):
                 self.assertEqual(release_plan(branch, version), {
-                    "tag": f"{branch}-v{version}", "asset": f"FireflyMC-{branch}-{version}.jar", "preview": True,
+                    "tag": f"{branch}-v{version}", "asset": f"fireflymc-{branch}-{version}.jar", "preview": True,
                 })
 
     def test_reject_wrong_descriptor_or_bytecode_for_every_platform(self):
@@ -145,7 +151,7 @@ class ReleasePolicyTest(unittest.TestCase):
                         validate_artifact(branch, fixture(self.root, branch, **changes), self.root)
 
     def test_new_release_sets_target_and_keeps_previews_out_of_latest(self):
-        cases = [(branch, VERSION) for branch in TARGETS] + [("1.21.1-neoforge", BETA)]
+        cases = [(branch, version) for branch in TARGETS for version in (VERSION, BETA)]
         for branch, version in cases:
             with self.subTest(branch=branch, version=version):
                 plan = release_plan(branch, version)
@@ -177,15 +183,18 @@ class ReleasePolicyTest(unittest.TestCase):
                 self.assertIn("--clobber", gh.call_args_list[2].args)
                 self.assertEqual(gh.call_args.args[-2:], ("--prerelease", "--latest=false"))
 
-    def test_legacy_release_rejects_a_second_jar(self):
-        (self.root / "FireflyMC-3.1.0.jar").write_bytes(b"validated jar")
-        existing = json.dumps({"isDraft": False, "body": "", "assets": [{"name": "FireflyMC-26.4-paper-3.1.0.jar"}]})
-        with patch.object(publish, "gh", return_value=existing) as gh, self.assertRaisesRegex(ValueError, "other JARs"):
-            publish.publish("owner/repo", "1.21.1-neoforge", VERSION, SHA, self.root, None)
-        gh.assert_called_once()
+    def test_existing_release_rejects_a_second_jar(self):
+        branch = "1.21.1-neoforge"
+        (self.root / release_plan(branch, VERSION)["asset"]).write_bytes(b"validated jar")
+        for filename in ("FireflyMC-3.1.0.jar", "fireflymc-26.4-paper-3.1.0.jar"):
+            with self.subTest(filename=filename):
+                existing = json.dumps({"isDraft": False, "body": "", "assets": [{"name": filename}]})
+                with patch.object(publish, "gh", return_value=existing) as gh, self.assertRaisesRegex(ValueError, "other JARs"):
+                    publish.publish("owner/repo", branch, VERSION, SHA, self.root, None)
+                gh.assert_called_once()
 
     def test_failed_replacement_restores_the_previous_asset(self):
-        asset = self.root / "FireflyMC-3.1.0.jar"
+        asset = self.root / release_plan("1.21.1-neoforge", VERSION)["asset"]
         asset.write_bytes(b"new jar")
         existing = json.dumps({"isDraft": False, "body": "legacy", "assets": [{"name": asset.name}]})
         interrupted = json.dumps({"assets": [{"name": asset.name, "state": "starter"}]})
@@ -252,17 +261,26 @@ class ReleasePolicyTest(unittest.TestCase):
             publish.main()
             send.assert_called_once_with("owner/repo", branch, VERSION, SHA, self.root, None)
 
-    def test_dry_run_reports_downloaded_jar_without_running_commands(self):
-        cases = (("1.21.1-neoforge", VERSION), ("1.21.1-neoforge", BETA),
-                 ("26.4-fabric", VERSION), ("26.4-paper", VERSION))
+    def test_stage_and_dry_run_use_public_name_and_preserve_jar_bytes(self):
+        cases = [(branch, BETA) for branch in TARGETS] + [("1.21.1-neoforge", VERSION)]
         for branch, version in cases:
             with self.subTest(branch=branch, version=version):
-                plan, built = validate_artifact(branch, fixture(self.root, branch, version=version), self.root)
-                asset = self.root / plan["asset"]
+                metadata = fixture(self.root, branch, version=version)
+                plan, built = validate_artifact(branch, metadata, self.root)
+                metadata_path = self.root / "build/firefly-release/metadata.json"
+                metadata_path.parent.mkdir(exist_ok=True)
+                metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+                stage = self.root / branch / version
+                asset = stage / plan["asset"]
                 content = built.read_bytes()
-                asset.write_bytes(content)
+                argv = ["targets.py", branch, "--root", str(self.root), "--stage", str(stage)]
+                with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as staged:
+                    targets.main()
+                self.assertIn(f"asset={asset.name}", staged.getvalue())
+                self.assertEqual([item.name for item in stage.iterdir()], [asset.name])
+                self.assertEqual(built.read_bytes(), content)
                 stdout = io.StringIO()
-                argv = ["targets.py", branch, "--plan", str(self.root), version, SHA]
+                argv = ["targets.py", branch, "--plan", str(stage), version, SHA]
                 with patch.object(sys, "argv", argv), redirect_stdout(stdout), patch.object(
                     subprocess, "run", side_effect=AssertionError("dry run invoked a command")
                 ):

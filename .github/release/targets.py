@@ -50,7 +50,7 @@ def release_plan(branch, version):
     namespace = "" if neoforge else f"{branch}-"
     return {
         "tag": f"{namespace}v{version}",
-        "asset": f"FireflyMC-{namespace}{version}.jar",
+        "asset": f"fireflymc-{branch}-{version}.jar",
         "preview": not neoforge or not stable,
     }
 
@@ -91,7 +91,7 @@ def validate_artifact(branch, metadata, root):
     require(metadata["platform"] == platform, f"Expected {platform}, found {metadata['platform']}")
     require(props["minecraft_version"] == minecraft, f"Expected Minecraft {minecraft}")
     require(all(metadata[key] == java for key in ("toolchain", "compiler", "runnerJava")), f"Expected Java {java}")
-    filename = f"fireflymc-{version}.jar" if platform == "neoforge" else plan["asset"]
+    filename = f"fireflymc-{version}.jar" if platform == "neoforge" else f"FireflyMC-{branch}-{version}.jar"
     expected = f"build/libs/{filename}"
     require(metadata["jar"] == expected, f"Expected production archive {expected}, found {metadata['jar']}")
     jar = root / expected

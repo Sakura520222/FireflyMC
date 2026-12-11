@@ -2,7 +2,8 @@
 
 FireflyMC 是一个面向 FireflyMC 服务器生态的 Minecraft 模组，基于 **Minecraft 1.21.1** 与 **NeoForge 21.1.264** 开发。
 
-当前版本：`3.1.0`  
+当前版本见 [gradle.properties](gradle.properties)。
+
 Mod ID：`fireflymc`
 
 [FireflyMC官网](https://mc.firefly520.top)
@@ -41,7 +42,7 @@ Mod ID：`fireflymc`
 ## 安装
 
 1. 安装 Minecraft `1.21.1` 与匹配版本的 NeoForge。
-2. 从发布产物中获取 `fireflymc-*.jar`。
+2. 从 GitHub Releases 下载 `fireflymc-1.21.1-neoforge-{版本}.jar`。历史稳定版使用 `FireflyMC-{版本}.jar`。
 3. 将 JAR 放入客户端或服务端的 `mods/` 目录。
 4. 启动游戏或服务器，首次启动后会在 `config/` 下生成配置文件。
 
