@@ -5,6 +5,11 @@ on:
     types: [closed]
     branches: [1.21.1-neoforge, 26.3-fabric, 26.4-fabric, 26.3-paper, 26.4-paper]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub Release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,8 +29,41 @@ jobs:
       branch: ${{ github.event.pull_request.base.ref || github.ref_name }}
       revision: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
 
+  plan:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && !inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TARGET_BRANCH: ${{ github.ref_name }}
+      BUILD_SHA: ${{ needs.build.outputs.sha }}
+      BUILD_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Checkout the built source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+
+      - name: Download the validated JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: release-jar
+          path: ${{ runner.temp }}/firefly-release
+
+      - name: Report the release plan
+        shell: bash
+        run: |
+          python3 .github/release/targets.py "$TARGET_BRANCH" \
+            --plan "$RUNNER_TEMP/firefly-release" "$BUILD_VERSION" "$BUILD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
   publish:
     needs: build
+    if: >-
+      (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true &&
+      github.event.pull_request.merge_commit_sha != '') ||
+      (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.publish)
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -44,6 +45,33 @@ def release_plan(branch, version):
         "asset": f"FireflyMC-{namespace}{version}.jar",
         "preview": platform != "neoforge",
     }
+
+
+def resolve_release(branch, version, checkout, staging):
+    plan = release_plan(branch, version)
+    require(re.fullmatch(r"[0-9a-f]{40}", checkout), "Expected full commit SHA for Release target")
+    asset = staging / plan["asset"]
+    require(asset.is_file() and asset.stat().st_size > 0, f"Missing built asset {asset}")
+    return plan, asset
+
+
+def report_plan(branch, version, checkout, staging):
+    plan, asset = resolve_release(branch, version, checkout, staging)
+    with asset.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    preview = "true" if plan["preview"] else "false"
+    latest = "false" if plan["preview"] else "true on creation or draft promotion (preserved on update)"
+    print(
+        "# FireflyMC release dry run\n\n"
+        f"- Branch: `{branch}`\n"
+        f"- Commit: `{checkout}`\n"
+        f"- Version: `{version}`\n"
+        f"- SHA-256: `{digest}`\n"
+        f"- Proposed tag: `{plan['tag']}`\n"
+        f"- Proposed asset: `{asset.name}`\n"
+        f"- Preview: {preview}\n"
+        f"- Latest: {latest}"
+    )
 
 
 def validate_artifact(branch, metadata, root):
@@ -132,10 +160,16 @@ def verify_java_class(archive, main, java):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("branch")
-    parser.add_argument("--stage", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--stage", type=Path)
+    mode.add_argument("--plan", nargs=3, metavar=("STAGING", "VERSION", "COMMIT"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args()
     try:
+        if args.plan is not None:
+            staging, version, checkout = args.plan
+            report_plan(args.branch, version, checkout, Path(staging))
+            return
         _, _, java = target(args.branch)
         if args.stage is None:
             print(f"java={java}")
