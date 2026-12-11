@@ -24,9 +24,11 @@ FireflyMC 是 Minecraft Java 版模组和 Paper 插件。下载时按 Minecraft 
 
 **NeoForge** 有剧情任务、游戏内点歌和同步播放、单人世界公开联机、密码认证、入服规则、新手福利包和服主管理功能。专服 AI 工作台仍在实施，已完成的功能和验证结果见[实施记录](https://github.com/Sakura520222/FireflyMC/blob/1.21.1-neoforge/docs/FireflyMC-AI-4.0-完整实施记录.md)。
 
-**Fabric** 已移植新手福利包、客户端版本校验、规则弹窗和确认前保护、定时及手动清理掉落物。这些功能由 Fabric 服务端提供，在单人或 LAN 世界中需要通过存档配置启用。剧情、点歌、密码认证、中继联机、HUD、称号、时长限制、事件 WebSocket 和 AI 工作台仍待移植。[Fabric 迁移记录](https://github.com/Sakura520222/FireflyMC/blob/26.4-fabric/docs/fabric-migration.md)
+**Fabric** 已移植新手福利包、客户端版本校验、规则弹窗和确认前保护、定时及手动清理掉落物。这些功能由 Fabric 服务端提供，在单人或 LAN 世界中需要通过存档配置启用。[Fabric 迁移记录](https://github.com/Sakura520222/FireflyMC/blob/26.4-fabric/docs/fabric-migration.md)
 
-**Paper** 提供新手福利包、掉落物清理、在线时长和原版首领击杀统计。玩家用 `/fireflymc rules` 看聊天栏规则，用 `/fireflymc story` 打开序章和第一章的原版书本导览。Paper 版尚未移植规则弹窗、确认前保护、客户端握手、剧情任务及进度、时长上限、点歌、密码认证、中继联机和 AI 工作台。[Paper 26.3 使用说明](https://github.com/Sakura520222/FireflyMC/blob/26.3-paper/docs/paper.md) · [Paper 26.4 使用说明](https://github.com/Sakura520222/FireflyMC/blob/26.4-paper/docs/paper.md)
+**Paper** 面向原版 Java 客户端，提供新手福利包、掉落物清理、在线时长和原版首领击杀统计。玩家用 `/fireflymc rules` 看聊天栏规则，用 `/fireflymc story` 打开序章和第一章的原版书本导览。[Paper 26.3 使用说明](https://github.com/Sakura520222/FireflyMC/blob/26.3-paper/docs/paper.md) · [Paper 26.4 使用说明](https://github.com/Sakura520222/FireflyMC/blob/26.4-paper/docs/paper.md)
+
+剧情任务、进度和对应配置留在 NeoForge。26.3 和 26.4 的剧情内容限于 Paper 的原版书本导览。中继联机、AI、事件与聊天同步、服务器管理和点歌属于后续配套工作。
 
 ## 开发
 
