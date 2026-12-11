@@ -1,0 +1,208 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import publish
+from targets import DESCRIPTORS, TARGETS, release_plan, validate_artifact
+
+
+VERSION = "3.1.0"
+SHA = "a" * 40
+
+
+def fixture(root, branch, *, descriptor_minecraft=None, bytecode_java=None, foreign_descriptor=None):
+    minecraft, platform, java = TARGETS[branch]
+    descriptor_minecraft = descriptor_minecraft or minecraft
+    props = {"minecraft_version": minecraft, "mod_version": VERSION, "mod_id": "fireflymc"}
+    metadata = {"version": VERSION, "platform": platform, "toolchain": java, "compiler": java, "runnerJava": java,
+                "properties": props}
+    name = f"fireflymc-{VERSION}.jar" if platform == "neoforge" else f"FireflyMC-{branch}-{VERSION}.jar"
+    metadata["jar"] = f"build/libs/{name}"
+    jar = root / metadata["jar"]
+    jar.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(jar, "w") as archive:
+        if platform == "neoforge":
+            props["neo_version"] = metadata["neoForgeVersion"] = "21.1.264"
+            content = f'''modLoader="javafml"
+[[mods]]
+modId="fireflymc"
+version="{VERSION}"
+[[dependencies.fireflymc]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.264,)"
+[[dependencies.fireflymc]]
+modId="minecraft"
+type="required"
+versionRange="[{descriptor_minecraft}]"
+'''
+            for entry in ("NOTICE.md", "licenses/jlayer-LGPL-2.1.txt", "licenses/jsoup-MIT.txt"):
+                archive.writestr(entry, "test")
+        elif platform == "fabric":
+            loader = props["loader_version"] = "0.20.1"
+            api = props["fabric_api_version"] = f"0.169.0+{minecraft}"
+            metadata["dependencies"] = [["com.mojang", "minecraft", minecraft], ["net.fabricmc", "fabric-loader", loader],
+                                        ["net.fabricmc.fabric-api", "fabric-api", api]]
+            content = json.dumps({"id": "fireflymc", "version": VERSION,
+                                  "depends": {"minecraft": descriptor_minecraft, "fabricloader": f">={loader}",
+                                              "fabric-api": f">={api}", "java": f">={java}"},
+                                  "entrypoints": {"main": ["firefly520.fireflymc.FireflyMCMod"],
+                                                  "client": ["firefly520.fireflymc.FireflyMCMod"]}})
+        else:
+            channel = "ALPHA" if minecraft == "26.4" else "STABLE"
+            props["paper_branch"] = branch
+            props["paper_channel"] = channel
+            api = props["paper_api_version"] = metadata["paperApiVersion"] = f"{minecraft}.build.61-{channel.lower()}"
+            content = f"version: '{VERSION}'\napi-version: '{descriptor_minecraft}'\nmain: firefly520.fireflymc.FireflyMCMod\n"
+            archive.writestr("META-INF/MANIFEST.MF", f"Minecraft-Version: {minecraft}\nPaper-API-Version: {api}\nPaper-Channel: {channel}\n")
+        archive.writestr(DESCRIPTORS[platform], content)
+        if foreign_descriptor:
+            archive.writestr(foreign_descriptor, "unexpected platform")
+        archive.writestr("firefly520/fireflymc/FireflyMCMod.class", b"\xca\xfe\xba\xbe\x00\x00" + ((bytecode_java or java) + 44).to_bytes(2, "big"))
+    return metadata
+
+
+class ReleasePolicyTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def test_five_targets_produce_unique_tag_and_asset_names(self):
+        tags, assets = set(), set()
+        for branch in TARGETS:
+            with self.subTest(branch=branch):
+                plan, jar = validate_artifact(branch, fixture(self.root, branch), self.root)
+                tags.add(plan["tag"])
+                assets.add(plan["asset"])
+                self.assertTrue(jar.is_file())
+                if branch == "1.21.1-neoforge":
+                    self.assertEqual(plan, {"tag": "v3.1.0", "asset": "FireflyMC-3.1.0.jar", "preview": False})
+                else:
+                    self.assertEqual(plan, {"tag": f"{branch}-v3.1.0", "asset": f"FireflyMC-{branch}-3.1.0.jar", "preview": True})
+        self.assertEqual(len(tags), 5)
+        self.assertEqual(len(assets), 5)
+        self.assertEqual({tag for tag in tags if tag.startswith("v")}, {"v3.1.0"})
+
+    def test_reject_unsupported_branch_wrong_gradle_metadata_and_invalid_version(self):
+        metadata = fixture(self.root, "26.4-paper")
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            validate_artifact("main", metadata, self.root)
+        with self.assertRaisesRegex(ValueError, "Expected Minecraft 26.3"):
+            validate_artifact("26.3-paper", metadata, self.root)
+        for key, value, error in (("compiler", 21, "Java 25"), ("platform", "fabric", "Expected paper"),
+                                  ("jar", "build/libs/dev.jar", "production archive"), ("version", "3.1.1", "project version")):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, error):
+                validate_artifact("26.4-paper", {**metadata, key: value}, self.root)
+        metadata["properties"]["paper_channel"] = "STABLE"
+        with self.assertRaisesRegex(ValueError, "channel mismatch"):
+            validate_artifact("26.4-paper", metadata, self.root)
+        for version in ("v3.1.0", "3.1.0\nlatest=true", "3.1.0-alpha"):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Invalid release version"):
+                release_plan("1.21.1-neoforge", version)
+
+    def test_reject_wrong_descriptor_or_bytecode_for_every_platform(self):
+        for branch in TARGETS:
+            with self.subTest(branch=branch):
+                foreign_descriptor = "fabric.mod.json" if branch.endswith("-paper") else "plugin.yml"
+                for changes, error in (({"descriptor_minecraft": "9.9"}, "mismatch"),
+                                       ({"bytecode_java": 17}, "not compiled"),
+                                       ({"foreign_descriptor": foreign_descriptor}, "exactly the target platform descriptor")):
+                    with self.assertRaisesRegex(ValueError, error):
+                        validate_artifact(branch, fixture(self.root, branch, **changes), self.root)
+
+    def test_new_release_sets_target_and_keeps_previews_out_of_latest(self):
+        for branch in TARGETS:
+            with self.subTest(branch=branch):
+                plan = release_plan(branch, VERSION)
+                asset = self.root / plan["asset"]
+                asset.write_bytes(b"validated jar")
+                with patch.object(publish, "gh", return_value=None) as gh, patch.object(
+                    publish.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stdout=""),
+                ):
+                    publish.publish("owner/repo", branch, VERSION, SHA, self.root, None)
+                command = gh.call_args.args
+                self.assertEqual(command[:4], ("release", "create", plan["tag"], str(asset)))
+                self.assertEqual(command[4:6], ("--target", SHA))
+                self.assertEqual("--latest" in command, not plan["preview"])
+                self.assertEqual("--latest=false" in command, plan["preview"])
+                self.assertEqual("--prerelease" in command, plan["preview"])
+
+    def test_existing_preview_preserves_its_channel_and_other_assets(self):
+        plan = release_plan("26.4-paper", VERSION)
+        (self.root / plan["asset"]).write_bytes(b"validated jar")
+        existing = json.dumps({"isDraft": False, "body": "### 新增功能\n\n- feat: existing", "assets": [
+            {"name": plan["asset"]}, {"name": "checksums.txt"},
+        ]})
+        with patch.object(publish, "gh", side_effect=[existing, "", "", ""]) as gh:
+            publish.publish("owner/repo", "26.4-paper", VERSION, SHA, self.root, None)
+        self.assertEqual([call.args[1] for call in gh.call_args_list], ["view", "download", "upload", "edit"])
+        self.assertIn("--clobber", gh.call_args_list[2].args)
+        self.assertEqual(gh.call_args.args[-2:], ("--prerelease", "--latest=false"))
+
+    def test_legacy_release_rejects_a_second_jar(self):
+        (self.root / "FireflyMC-3.1.0.jar").write_bytes(b"validated jar")
+        existing = json.dumps({"isDraft": False, "body": "", "assets": [{"name": "FireflyMC-26.4-paper-3.1.0.jar"}]})
+        with patch.object(publish, "gh", return_value=existing) as gh, self.assertRaisesRegex(ValueError, "other JARs"):
+            publish.publish("owner/repo", "1.21.1-neoforge", VERSION, SHA, self.root, None)
+        gh.assert_called_once()
+
+    def test_failed_replacement_restores_the_previous_asset(self):
+        asset = self.root / "FireflyMC-3.1.0.jar"
+        asset.write_bytes(b"new jar")
+        existing = json.dumps({"isDraft": False, "body": "legacy", "assets": [{"name": asset.name}]})
+        interrupted = json.dumps({"assets": [{"name": asset.name, "state": "starter"}]})
+        responses = [existing, "", RuntimeError("upload failed"), interrupted, "", ""]
+        with patch.object(publish, "gh", side_effect=responses) as gh, self.assertRaisesRegex(RuntimeError, "upload failed"):
+            publish.publish("owner/repo", "1.21.1-neoforge", VERSION, SHA, self.root, None)
+        restore = gh.call_args.args
+        self.assertEqual(restore[:3], ("release", "upload", "v3.1.0"))
+        self.assertEqual(Path(restore[3]).name, asset.name)
+        self.assertNotEqual(Path(restore[3]), asset)
+        self.assertNotIn("--clobber", restore)
+        self.assertEqual(gh.call_args_list[-2].args[:4], ("release", "delete-asset", "v3.1.0", asset.name))
+
+    def test_retry_publishes_draft_for_the_same_preview_sha(self):
+        plan = release_plan("26.4-paper", VERSION)
+        (self.root / plan["asset"]).write_bytes(b"validated jar")
+        draft = json.dumps({"isDraft": True, "targetCommitish": SHA, "body": "", "assets": []})
+        with patch.object(publish, "gh", side_effect=[draft, "", ""]) as gh, patch.object(
+            publish.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stdout=""),
+        ):
+            publish.publish("owner/repo", "26.4-paper", VERSION, SHA, self.root, None)
+        self.assertEqual([call.args[1] for call in gh.call_args_list], ["view", "upload", "edit"])
+        self.assertEqual(gh.call_args.args[-3:], ("--prerelease", "--latest=false", "--draft=false"))
+
+    def test_unmerged_pr_and_manual_tag_cannot_publish(self):
+        event_path = self.root / "event.json"
+        event_path.write_text(json.dumps({"pull_request": {"merged": False}}), encoding="utf-8")
+        env = {"GITHUB_EVENT_PATH": str(event_path), "GITHUB_EVENT_NAME": "pull_request_target",
+               "TARGET_BRANCH": "26.4-paper", "GITHUB_REF": "refs/tags/26.4-paper"}
+        with patch.dict(publish.os.environ, env), patch.object(publish, "publish") as send:
+            with self.assertRaisesRegex(ValueError, "merge commit"):
+                publish.main()
+            with patch.dict(publish.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
+                with self.assertRaisesRegex(ValueError, "branch ref"):
+                    publish.main()
+            send.assert_not_called()
+
+    def test_notes_keep_order_pr_metadata_and_existing_entries_on_retry(self):
+        previous = "## 🎉 Release v3.1.0 - 2026-12-01\n\n### 新增功能\n\n- feat: previous (PR #1)\n\n---\n"
+        title = "fix(music)!: fix sync"
+        commits = [title, "DOCS: update guide", "修复 播放", "other subject", "test: cover it (PR #77)"]
+        notes = publish.render_notes("v3.1.0", "2026-12-11", previous, title, commits, 2, "enhancement,bug")
+        self.assertIn("### 新增功能\n\n- feat: previous (PR #1)", notes)
+        self.assertIn("### 问题修复\n\n- fix(music)!: fix sync (PR #2) [enhancement,bug]\n- 修复 播放", notes)
+        self.assertIn("### 文档更新\n\n- DOCS: update guide", notes)
+        self.assertIn("### 其他变更\n\n- other subject", notes)
+        self.assertIn("### 测试相关\n\n- test: cover it (PR #77)\n", notes)
+        self.assertEqual(notes.count(title), 1)
+        self.assertEqual(notes, publish.render_notes("v3.1.0", "2026-12-11", notes, title, commits, 2, "enhancement,bug"))
+
+
+if __name__ == "__main__":
+    unittest.main()

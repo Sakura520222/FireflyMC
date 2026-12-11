@@ -1,0 +1,51 @@
+import groovy.json.JsonOutput
+import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
+import org.gradle.api.tasks.compile.JavaCompile
+
+// Read the same configured task and dependencies that produce the deployable JAR.
+gradle.projectsEvaluated {
+    def project = gradle.rootProject
+    def loom = project.extensions.findByName('loom')
+    def neoForge = project.extensions.findByName('neoForge')
+    def paperApi = project.configurations.findByName('compileClasspath')?.allDependencies?.find {
+        it.group == 'io.papermc.paper' && it.name == 'paper-api'
+    }
+    def platforms = [neoforge: neoForge != null, fabric: loom != null, paper: paperApi != null]
+    def matches = platforms.findAll { it.value }.keySet()
+    if (matches.size() != 1) {
+        throw new GradleException("Expected one release platform, found ${matches}")
+    }
+    def platform = matches.first()
+    def archiveTask = project.tasks.named(platform == 'fabric' && project.tasks.names.contains('remapJar') ? 'remapJar' : 'jar', AbstractArchiveTask)
+    def compile = project.tasks.named('compileJava', JavaCompile)
+
+    project.tasks.register('fireflyReleaseMetadata') {
+        dependsOn archiveTask
+        doLast {
+            def propertyNames = ['minecraft_version', 'mod_version', 'mod_id', 'neo_version', 'loader_version',
+                                 'fabric_api_version', 'paper_branch', 'paper_api_version', 'paper_channel']
+            def props = propertyNames.collectEntries { name -> [(name): project.findProperty(name)?.toString()] }
+            def dependencies = project.configurations.collectMany { configuration ->
+                configuration.dependencies.collect { dependency ->
+                    [(dependency.group), dependency.name, dependency.version]
+                }
+            }.unique()
+            def archive = archiveTask.get().archiveFile.get().asFile
+            def destination = project.layout.buildDirectory.file('firefly-release/metadata.json').get().asFile
+            destination.parentFile.mkdirs()
+            destination.text = JsonOutput.toJson([
+                platform: platform,
+                version: project.version.toString(),
+                toolchain: project.extensions.getByType(JavaPluginExtension).toolchain.languageVersion.get().asInt(),
+                compiler: compile.get().javaCompiler.get().metadata.languageVersion.asInt(),
+                runnerJava: Runtime.version().feature(),
+                jar: project.relativePath(archive).replace('\\', '/'),
+                properties: props,
+                dependencies: dependencies,
+                neoForgeVersion: neoForge?.version?.toString(),
+                paperApiVersion: paperApi?.version,
+            ])
+        }
+    }
+}
